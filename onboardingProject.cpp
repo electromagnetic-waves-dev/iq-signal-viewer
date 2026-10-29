@@ -16,6 +16,18 @@
 //const double PI = 3.14159265358979323846;
 const double PI = M_PI;
 
+// --------------------------------------
+// Step 3: Structure for the digital aurora particles (1D-Logic)
+// --------------------------------------
+struct AuroraParticle
+{
+    float frequencyNormalised;          // Normalise frequency [0.0, 1.0] (X-axis)
+    float timeNormalised;               // Normalise time [0.0, 1.0] (Y-axis)
+    float magnitudeNormalised;          // Normalise effect (Z-axis)
+    //float speedY;                       // How fast the particle fades back in time
+    float r, g, b, a;                   // Aurora colors and opacity (lifespan)
+};
+
 int main() 
 {
     // 1. Initialize the window via GLFW and set up the OpenGL context for rendering.
@@ -30,7 +42,13 @@ int main()
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 
-    GLFWwindow* window = glfwCreateWindow(1280, 720, "Digital Signal Processing CAD-like viewer 3D", NULL, NULL);
+    GLFWwindow* window = glfwCreateWindow(1280, 720, "Digital Signal Processing CAD-like viewer 3D - Aurora edition", NULL, NULL);
+    if(!window)
+    {
+        glfwTerminate();
+
+        return -1;
+    }
     glfwMakeContextCurrent(window);     // Create an OpenGL context and make it current for the window
     glfwSwapInterval(1);                // Enable V-Sync (60 FPS)
 
@@ -38,16 +56,15 @@ int main()
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImPlot::CreateContext();
-    ImGui_ImplGlfw_InitForOpenGL(window, true);
-    //ImGui_ImplOpenGL3_Init("#version 130");   // Use OpenGL 3
+    ImGui_ImplGlfw_InitForOpenGL(window, true); 
     ImGui_ImplOpenGL3_Init("#version 150");     // GLSL 1.50 matches OpenGL 3.2 core (required on macOS)
 
     // --------------------------------------
-    // SYSTEM CONFIGURATION and PREALLOCATE MEMORY --------
+    // SYSTEM CONFIGURATION and PREALLOCATE MEMORY 
     // --------------------------------------
     const int fastFourierTransformSize = 1024;  // Size of the FFT
-    const double sampleRate = 1e6;  // 1 MHz from PySDR-scenario 
-    const double frequencyOffset = 0.2e6;   // 200 kHz frequency offset (Carrier) 
+    const double sampleRate = 1e6;              // 1 MHz from PySDR-scenario 
+    const double frequencyOffset = 0.2e6;       // 200 kHz frequency offset (Carrier) 
 
     // Smart pointers for unique ownership of preallocated memorybuffers (No heap-fragmentation in the loop)
     auto timeDomainRawSignal = std::make_unique<std::complex<double>[]>(fastFourierTransformSize);      // Preallocate memory for time-domain raw signal
@@ -81,6 +98,10 @@ int main()
     //std::vector<float> waterfallPlotMatrix(100 * fastFourierTransformSize, -100.0f); // 100 rows of FFT data (time evolution) with initial value of -100 dB
     const int waterfallRows = 100; // Number of FFT rows kept in history (time evolution)
     std::vector<float>waterfallPlotMatrix(waterfallRows * fastFourierTransformSize, -100.0f); // 100 rows of FFT data (time evolution) with initial value of -100 dB
+
+    // Preallocate particle buffer for the Digital Aurora (Keep max 5000 aktive sandparticles)
+    std::vector<AuroraParticle> auroraCloud;
+    const size_t maxParticles = 5000;
 
     // 3D view camera angel (radians). Defaults reproduce the true isometric view: yaw 45°, pitch 35.26°
     float defaultViewYawValue = 0.785398f;
@@ -154,7 +175,8 @@ int main()
             //frequencyDomainMagnitude[n] = 10.0 * std::log10(magnitude * magnitude);
 
             // Save the result directly in our GUI vector for the LEFT view 
-            guiFrequencyMagnitude[n] = static_cast<float>(10.0 * std::log10(magnitude * magnitude));
+            //guiFrequencyMagnitude[n] = static_cast<float>(10.0 * std::log10(magnitude * magnitude));
+            guiFrequencyMagnitude[n] = static_cast<float>(10.0 * std::log10(magnitude * magnitude + 1e-12)); // 1e-12 protects against log(0)
         }
 
         // 4. Roll the waterfall matrix one row down (time evolution) and write the newest spectrum into row 0
@@ -162,36 +184,64 @@ int main()
         std:copy(guiFrequencyMagnitude.begin(), guiFrequencyMagnitude.end(), waterfallPlotMatrix.begin());
 
         // --------------------------------------
+        // Inject new sand particles in the Aurora cloud (2D-Structure)
+        // --------------------------------------
+        const float magnitudeMinDb = -20.0f;
+        const float magnitudeMaxDb = 60.0f;
+
+        // Sample for every 8:th frequency for an airy particle cloud  
+        for(int n = 0; n < fastFourierTransformSize; n += 8) 
+        {
+            float dB = guiFrequencyMagnitude[n];
+            if(dB > -10.0f)     // Threshold value: Create only particles where there is actual energy/noise
+            {
+                AuroraParticle particle;
+                particle.frequencyNormalised = static_cast<float>(n) / (fastFourierTransformSize - 1);
+                particle.timeNormalised = 1.0f;     // Born/Created at the very front, leading edge of time (at the user's end)
+                particle.magnitudeNormalised = std::clamp((dB - magnitudeMinDb) / (magnitudeMaxDb - magnitudeMinDb), 0.0f, 1.0f);
+
+                // Anomalydetection: If the signal is extremly strong (for example a Jammer > 40dB) -> Lights up in a cosmic purple/red!
+                if(dB > 40.0f)
+                {
+                    // Intensive magenta
+                    particle.r = 0.2f;
+                    particle.g = 0.9f;
+                    particle.b = 0.4f;
+                }
+                else 
+                {
+                    // Ideal image: Normal signal and noise shine in a beautiful aurora green
+                    particle.r = 0.2f;
+                    particle.g = 0.9f;
+                    particle.b = 0.4f;
+                }
+
+                particle.a = 1.0f; // Full lightstrength(opacity) when born/created
+
+                auroraCloud.push_back(particle);
+            }
+        }
+
+        // Update particles positions and tone/fade them out (time evolution)
+        for(auto& particle : auroraCloud)
+        {
+            particle.timeNormalised -= 0.005f;  // Rolles slowly backwards in time (against the back walls)
+            particle.a -= 0.005f;               // Fades out smoothly into the background/surrounding
+        } 
+
+        // Clear/delete dead particles from the vector in order to keep the buffer/memory clean
+        auroraCloud.erase(std::remove_if(auroraCloud.begin(), auroraCloud.end(), [](const AuroraParticle& _particle) { return _particle.timeNormalised <= 0.0f || _particle.a <= 0.0f; }), auroraCloud.end());
+
+        // Limit the maximum amount of particles so we dont eat up the GPU memory
+        if(auroraCloud.size() > maxParticles)
+        {
+            auroraCloud.erase(auroraCloud.begin(), auroraCloud.begin() + (auroraCloud.size() - maxParticles));
+        }
+
+        // --------------------------------------
+        // Draw GUI-DASHBOARD (the linear window)
         // SET THE GUI ARCHITUCTURE: The 4 projectionviews (time-domain, frequency-domain, waterfall I/Q-constellation, and Isometric 3D-view) Data to be visualized 
         // --------------------------------------
-        /*std::cout << "--- DATA IS SENT TO THE GUI THREAD FOR VISUALIZATION (RENDERING BUFFER) ---" << std::endl;
-
-        // VRA 1: Front view (Time domain view of the raw signal)
-        std::cout << "[FRONT VIEW - TIME DOMAIN] (The first 3 samples of the raw signal):\n";
-        for(int n = 0; n < 3; ++n)
-        {
-            std::cout << "    Sample " << n << " --> I (Real): " << timeDomainRawSignal[n].real() << ", Q (Imaginary): " << timeDomainRawSignal[n].imag() << std::endl;
-        }
-
-        // VIEW 2: Left view (Frequency domain)
-        std::cout << "\n[LEFT VIEW - FREQUENCY DOMAIN, SPECTRUM] (Spikes around the carrier frequency 200kHz):\n";
-        // Print the excerpt around the center to show the frequency spikes visually in the console (for demonstration purposes)
-        for(int n = 450; n < 455; n++)
-        {
-            double frequencyMHz = ((sampleRate / -2.0) + (n * (sampleRate / fastFourierTransformSize))) / 1e6; // Convert to MHz
-            std::cout << "    Frequency; " << frequencyMHz << " MHz --> Effect: " << frequencyDomainMagnitude[n] << " dB\n";
-        }
-
-        // VIEW 3: Top view (Waterfall plot / I/Q constellation / Spectrogram Matrix)
-        std::cout << "\n[TOP VIEW - WATERFALL PLOT / I/Q CONSTELLATION / SPECTROGRAM MATRIX] (Send the FFT vector to the next available row:\n";
-        std::cout << "    --> Memory copy (Memcpy) completed: frequency domain magnitude to row [n] n Spectrogram matrix.\n";
-        std::cout << "    --> Roll the matrix down: time evolution forward in the Y-direction (Y-axis) to visualize the time evolution of the signal.\n";
-
-        // VIEW 4: Isometic 3D view (The holistic view of the signal. The 3D view is a combination of the time-domain, frequency-domain, and waterfall plot. It provides a comprehensive understanding of the signal's behavior over time and frequency.)
-        std::cout << "\n[3D ISOMETRIC OVERVIEW] (Cause-and-effect and damping behavior of the signal over time and distance):\n";
-        std::cout << "    --> Generate vertices-buffer: X = Frequency, Y = Time (row), Z = Magnitude (dB).\n";
-        std::cout << "    --> Result: A topographical 'wave mountain' is rendered by the GPU without jittering or tearing artifacts.\n";
-        */
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
         ImGui::Begin("Digital Signal Processing (DSP) CAD like Dashboard", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
@@ -232,7 +282,6 @@ int main()
         if(ImPlot::BeginPlot("##Waterfall", ImVec2(-1, 320)))
         {
             ImPlot::SetupAxes("Frequency (MHz)", "Time (History)");
-            // Draw the matrix. For now static, but ready for a rolling loop!
             ImPlot::PlotHeatmap("Waterfall", waterfallPlotMatrix.data(), waterfallRows, fastFourierTransformSize, -100.0f, 20.0f, nullptr);
             ImPlot::EndPlot();
         }
@@ -241,12 +290,9 @@ int main()
 
         // --------------------------------------
         // VIEW 4: Isometic 3D view (The holistic view of the signal. The 3D view is a combination of the time-domain, frequency-domain, and waterfall plot. It provides a comprehensive understanding of the signal's behavior over time and frequency.) 
-        // [Placeholder for the digital Norrsken]
+        // With digital Aurora (3D runtime)
         // --------------------------------------
-        /*ImGui::Text("3D ISOMETRIC VIEW - DIGITAL NORRSKEN");
-        ImGui::Dummy(ImVec2(-1, 320));
-        ImGui::TextWrapped("Here we integrate the next layer: Shaders and Vertex-buffers for transforming particles into a waving Norrsken");*/
-        ImGui::Text("3D ISOMETRIC VIEW - Part one");
+        ImGui::Text("3D ISOMETRIC VIEW - Digital Aurora (Rotation support via drag)");
         //ImPlot is 2D only, so the 3D view is projected by hand onto an ImGui draw list (X = Frequency, Y = Time (row), Z = Magnitude (dB))
         if(ImGui::BeginChild("##3D Isometric", ImVec2(-1, 320), true))
         {
@@ -262,37 +308,33 @@ int main()
                 viewPitch = std::clamp(viewPitch + ImGui::GetIO().MouseDelta.y * 0.01f, 0.1f, 1.5f); // Never look from below the floor
             }
 
-            if(ImGui::IsAnyItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+            if(ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
             {
                 viewYaw = defaultViewYawValue;
                 viewPitch = defaultViewPitchValue;
             }
 
-            const float magnitudeMinDb = -20.0f;    // Floor of the Z-axis (dB)
+            /*const float magnitudeMinDb = -20.0f;    // Floor of the Z-axis (dB)
             const float magnitudeMaxDb = 60.0f;     // Top of the Z-axis (dB)
             const int rowStep = 4;                  // Draw every 4th history row (25 ridge lines)
             const int binStep = 4;                  // Draw every 4th frequency bin (256 points per ridge line)
 
             // Isometric projection: X and Y axes 30 degress from horizontal, Z straight up. Fit the box inside the canvas. 
             const float cos30 = 0.8660254f;
-            const float sin30 = 0.5f;
-            float groundScale = std::min(canvasSize.x * 0.85f / (2.0f * cos30), canvasSize.y * 0.85f / 1.6f);
-            float heightScale = groundScale * 0.6f;
-            ImVec2 origin(canvasPosition.x + canvasSize.x * 0.5f, canvasPosition.y + (canvasSize.y - (groundScale + heightScale)) * 0.5f + heightScale);
+            const float sin30 = 0.5f;*/
 
-            // Normalized coordinates [0, 1] : frequency (_fx), time (_ty, 0 = oldest/back, 1 = newest/front), magnitude (_mz)
-            /*auto projection = [&](float _fx, float _ty, float _mz) 
-            {
-                //return ImVec2(origin.x + (_fx - _ty) * cos30 * groundScale, origin.y + (_fx + _ty) * sin30 * groundScale - _mz * heightScale);
-                //return ImVec2(origin.x + (_ty - _fx) * cos30 * groundScale, origin.y + (_fx + _ty) * sin30 * groundScale - _mz * heightScale);
-                float fxFlipped = 1.0f - _fx; // Reverse frequency so -0.5 MHz is on the left and +0.5 MHz on the right (as read on screen)
-                return ImVec2(origin.x + (_ty - fxFlipped) * cos30 * groundScale, origin.y + (fxFlipped + _ty) * sin30 * groundScale - _mz * heightScale);
-            };*/
-            ImVec2 center(origin.x, origin.y + 0.5f * groundScale);
+            // Isometric projection: X and Y axes 30 degress from horizontal, Z straight up. Fit the box inside the canvas. 
+            // Calculate camera projection dynamically from the users Sliders/Drag
+            float groundScale = std::min(canvasSize.x * 0.85f / 1.732f, canvasSize.y * 0.85f / 1.6f);
+            float heightScale = groundScale * 0.6f;
+            //ImVec2 origin(canvasPosition.x + canvasSize.x * 0.5f, canvasPosition.y + (canvasSize.y - (groundScale + heightScale)) * 0.5f + heightScale);
+
+            ImVec2 center(canvasPosition.x + canvasSize.x * 0.5f, canvasPosition.y + canvasSize.y * 0.5f);
             float viewScale = groundScale * 1.2247f;        // Matches the old isometric size at the default angles 
             float cosYaw = std::cos(viewYaw);
             float sinYaw = std::sin(viewYaw);
             float heightFactor = heightScale * std::cos(viewPitch) / 0.8165f;
+            // Universall Lambda function for the projection: Transformes 3D (X, Y, Z) into 2D screen coordinates
             auto projection = [&](float _fx, float _ty, float _mz)
             {
                 float u = (1.0f - _fx) - 0.5f;              // Frequency, flipped as before, centred on 0
@@ -303,35 +345,8 @@ int main()
                 return ImVec2(center.x + screenX * viewScale, center.y + depth * std::sin(viewPitch) * viewScale - _mz * heightFactor);
             };
 
-            auto normalizeDb = [&](float _dB)
-            {
-                return std::clamp((_dB - magnitudeMinDb) / (magnitudeMaxDb - magnitudeMinDb), 0.0f, 1.0f);
-            };
-
-            // Axes from the back corner: Frequency, Time and Magnitude
-            /*ImU32 axisColor = IM_COL32(180, 180, 190, 255);
-            drawList->AddLine(projection(0, 0, 0), projection(0, 1, 0), axisColor);
-            drawList->AddText(projection(0, 1.08f, 0), axisColor, "Time (History)");
-            drawList->AddText(projection(0, 0, 1.08f), axisColor, "Magnitude (dB)");*/
-            
-            // Axes from the back corner: Time (right), Frequency (left) and Magnitude (up)
-            /*ImU32 axisColor = IM_COL32(180, 180, 190, 255);
-            drawList->AddLine(projection(0, 0, 0), projection(0, 1, 0), axisColor); // Time axis (now runs to the right)
-            drawList->AddLine(projection(0, 0, 0), projection(1, 0, 0), axisColor); // Frequency axis (now runs to the left) 
-            
-            // Draw text with its right edge at the anchor point (used for labels on the left side and at the right border)
-            auto addTextRightAligned = [&](ImVec2 _anchor, const char* _text)
-            {
-                ImVec2 textSize = ImGui::CalcTextSize(_text);
-                drawList->AddText(ImVec2(_anchor.x - textSize.x, _anchor.y), axisColor, _text);
-            }; 
-
-            addTextRightAligned(projection(-1.0f, 0.8f, -1.0f), "Time (History)");
-            addTextRightAligned(projection(1.08f, 0, 0), "Frequency (MHz)");
-            drawList->AddText(projection(0, 0, 1.08f), axisColor, "Magnitude (dB)");*/
-
-            // Axes from the back corner (fx = 1, ty = 0): Time (right), Frequency (left) and Magnitude (up)
-            ImU32 axisColor = IM_COL32(180, 180, 190, 255);
+            // Draw the static axes in the back corner (fx = 1, ty = 0): Time (right), Frequency (left) and Magnitude (up)
+            ImU32 axisColor = IM_COL32(180, 180, 190, 100);                             // Weak alfa/opacity in order to let the Aurora pop up
             drawList->AddLine(projection(1, 0, 0), projection(1, 1, 0), axisColor);     // Time axis (back-right edge)
             drawList->AddLine(projection(1, 0, 0), projection(0, 0, 0), axisColor);     // Frequency axis (back-left edge)
             drawList->AddLine(projection(1, 0, 0), projection(1, 0, 1), axisColor);     // Magnitude axis (up)
@@ -347,12 +362,19 @@ int main()
             drawList->AddText(projection(1, 1.18f, 0), axisColor, "Time (History)");    // Beyond the right corner
             drawList->AddText(projection(1, 0, 1.08f), axisColor, "Magnitude (dB)");    // Above the back corner
 
-            // Ridge lines drawn back (oldest) to front (newest). Each segment is first filled with the background color so it hides the ridges behind it.
-            ImU32 fillColor = IM_COL32(25, 25, 30, 255);
-            /*for(int row = waterfallRows - 1; row >= 0; row -= rowStep)
-            {*/
+            // Render layer 1: Ridge lines drawn back (oldest) to front (newest). Each segment is first filled with the background color so it hides the ridges behind it.
+            // (The static topographic bottom)
+            ImU32 fillColor = IM_COL32(25, 25, 30, 200);
+            const int rowStep = 4;                  // Draw every 4th history row (25 ridge lines)
+            const int binStep = 8;                  // Draw every 8th frequency bin (256 points per ridge line)
             bool newestInFront = sinYaw > 0.0f;     // Which end of the time axis faces the viewer
             int rowCount = (waterfallRows - 1) / rowStep + 1;
+
+            auto normalizeDb = [&](float _dB)
+            {
+                return std::clamp((_dB - magnitudeMinDb) / (magnitudeMaxDb - magnitudeMinDb), 0.0f, 1.0f);
+            };
+
             for(int i = 0; i < rowCount; ++i)
             {
                 int row = waterfallRows - 1 - (newestInFront ? i : rowCount - 1 - i) * rowStep;
@@ -372,9 +394,26 @@ int main()
                     drawList->AddQuadFilled(top0, top1, projection(fx1, ty, 0), projection(fx0, ty, 0), fillColor);
 
                     // Color the line by magnitude with the same colormap as the waterfall heatmap 
-                    ImU32 lineColor = ImGui::GetColorU32(ImPlot::SampleColormap(0.5f * (mz0 + mz1)));
-                    drawList->AddLine(top0, top1, lineColor, 1.5f);
+                    ImU32 lineColor = ImGui::GetColorU32(ImPlot::SampleColormap(0.4f * (mz0 + mz1)));
+                    drawList->AddLine(top0, top1, lineColor, 1.0f);
                 }
+            }
+
+            // --------------------------------------
+            // Render layer 2: Apply the digital Aurora particle cloud!
+            // --------------------------------------
+            for(const auto& particle : auroraCloud)
+            {
+                // Project the particles 3D position (Time, Frequency, Effect) to the screen
+                ImVec2 screenPosition = projection(particle.frequencyNormalised, particle.timeNormalised, particle.magnitudeNormalised);
+                // Convert the particle colors to the ImGui-colorformat (RGBA)
+                ImU32 particleColor = IM_COL32(static_cast<int>(particle.r * 255), static_cast<int>(particle.g * 255), static_cast<int>(particle.b * 255), static_cast<int>(particle.a * 255));
+
+                // Draw the particles like hovering sandparticles (circle with 2 pixels radie)
+                drawList->AddCircleFilled(screenPosition, 2.0f, particleColor, 4);
+                // Optional: Add a soft glowing "Aurora line" straight down towards the floor for deepth effect
+                ImVec2 groundPosition = projection(particle.frequencyNormalised, particle.timeNormalised, 0.0f);
+                drawList->AddLine(screenPosition, groundPosition, IM_COL32(static_cast<int>(particle.r * 255), static_cast<int>(particle.g * 255), static_cast<int>(particle.b * 255), static_cast<int>(particle.a * 40)), 1.0f);
             }
 
             /*// Frequency tick labels along the front edge */ 
@@ -399,7 +438,7 @@ int main()
         int displayHeight;
         glfwGetFramebufferSize(window, &displayWidth, &displayHeight);
         glViewport(0, 0, displayWidth, displayHeight);
-        glClearColor(0.1f, 0.1f, 0.12f, 1.0f); // Dark space grey background
+        glClearColor(0.08f, 0.08f, 0.1f, 1.0f); // Dark space grey background
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         glfwSwapBuffers(window);
@@ -409,10 +448,6 @@ int main()
     // MEMORY MANAGEMENT & CLEANUP 
     // --------------------------------------
     fftw_destroy_plan(plan);
-    /*ImPlot::DestroyContext();
-    ImGui::DestroyContext();
-    glfwDestroyWindow(window);
-    glfwTerminate();*/
     
     ImGui_ImplOpenGL3_Shutdown();       // Shut down the renderer backend (releases its GPU resources)
     ImGui_ImplGlfw_Shutdown();          // Shut down the platform backend (removes its GLFW callbacks)
@@ -420,7 +455,6 @@ int main()
     ImGui::DestroyContext();
     glfwDestroyWindow(window);
     glfwTerminate();
-    //std::cout << "--- SYSTEM STATUS: STABLE AND READY FOR THE NEXT VECTOR ITERATION ---" << std::endl;
     std::cout << "--- SYSTEM STATUS: clean shutdown complete ---" << std::endl;
 
     return 0;
