@@ -293,7 +293,7 @@ int main()
         // With digital Aurora (3D runtime)
         // --------------------------------------
         ImGui::Text("3D ISOMETRIC VIEW - Digital Aurora (Rotation support via drag)");
-        //ImPlot is 2D only, so the 3D view is projected by hand onto an ImGui draw list (X = Frequency, Y = Time (row), Z = Magnitude (dB))
+        //ImPlot is 2D only, so the 3D view is projected by hand onto an ImGui draw list (X = Time, Y = Frequency (row), Z = Magnitude (dB))
         if(ImGui::BeginChild("##3D Isometric", ImVec2(-1, 320), true))
         {
             ImDrawList* drawList = ImGui::GetWindowDrawList();
@@ -324,33 +324,118 @@ int main()
             const float sin30 = 0.5f;*/
 
             // Isometric projection: X and Y axes 30 degress from horizontal, Z straight up. Fit the box inside the canvas. 
-            // Calculate camera projection dynamically from the users Sliders/Drag
+            // Calculate camera projection dynamically from the users Sliders/Drag. Scaling and mathmatical center 
             float groundScale = std::min(canvasSize.x * 0.85f / 1.732f, canvasSize.y * 0.85f / 1.6f);
-            float heightScale = groundScale * 0.6f;
-            //ImVec2 origin(canvasPosition.x + canvasSize.x * 0.5f, canvasPosition.y + (canvasSize.y - (groundScale + heightScale)) * 0.5f + heightScale);
+            float heightScale = groundScale * 0.5f;
 
-            ImVec2 center(canvasPosition.x + canvasSize.x * 0.5f, canvasPosition.y + canvasSize.y * 0.5f);
+            ImVec2 center(canvasPosition.x + canvasSize.x * 0.5f, canvasPosition.y + canvasSize.y * 0.55f);
             float viewScale = groundScale * 1.2247f;        // Matches the old isometric size at the default angles 
             float cosYaw = std::cos(viewYaw);
             float sinYaw = std::sin(viewYaw);
-            float heightFactor = heightScale * std::cos(viewPitch) / 0.8165f;
-            // Universall Lambda function for the projection: Transformes 3D (X, Y, Z) into 2D screen coordinates
+            float heightFactor = heightScale * std::cos(viewPitch);
+            
+            // Universall Lambda function for the projection: Transformes 3D (X=Frequency, Y=Time, Z=Amplitude) into 2D screen coordinates
+            // _fx:, _ty:, _mz: [0, 1] (where 0 is the bottom, 0.5 the middle, 1 is the top of Z)
             auto projection = [&](float _fx, float _ty, float _mz)
             {
-                float u = (1.0f - _fx) - 0.5f;              // Frequency, flipped as before, centred on 0
+                float u = _fx - 0.5f;   //(1.0f - _fx) - 0.5f;              // Frequency, flipped as before, centred on 0
                 float v = _ty - 0.5f;                       // Time, centred on 0
                 float screenX = v * cosYaw - u * sinYaw;
                 float depth = u * cosYaw + v * sinYaw;      // Distance toward the viewer along the ground
 
-                return ImVec2(center.x + screenX * viewScale, center.y + depth * std::sin(viewPitch) * viewScale - _mz * heightFactor);
+                //return ImVec2(center.x + screenX * viewScale, center.y + depth * std::sin(viewPitch) * viewScale - _mz * heightFactor);
+                // _mz transformed so that 0.5 is the middle line (0.0 V) on the z-axis
+                return ImVec2(center.x + screenX * viewScale, center.y + depth * std::sin(viewPitch) * viewScale - (_mz - 0.5) * heightFactor * 2.0f);
             };
 
-            // Draw the static axes in the back corner (fx = 1, ty = 0): Time (right), Frequency (left) and Magnitude (up)
-            ImU32 axisColor = IM_COL32(180, 180, 190, 100);                             // Weak alfa/opacity in order to let the Aurora pop up
-            drawList->AddLine(projection(1, 0, 0), projection(1, 1, 0), axisColor);     // Time axis (back-right edge)
-            drawList->AddLine(projection(1, 0, 0), projection(0, 0, 0), axisColor);     // Frequency axis (back-left edge)
-            drawList->AddLine(projection(1, 0, 0), projection(1, 0, 1), axisColor);     // Magnitude axis (up)
+            // Color definitions 
+            /*ImU32 gridColor = IM_COL32(210, 210, 210, 127);
+            ImU32 axisLineColor = IM_COL32(100, 100, 100, 255);
+            ImU32 textLabelColor = IM_COL32(50, 50, 50, 255);
+            ImU32 ridgeFillColor = IM_COL32(25, 25, 30, 200);
 
+            // Draw 3D-Box and grid (floor and walls. MATPLOTLIB style) 
+            // Floor grid (Constant Z = 0, which is -1.0 V)
+            for(float f = 0.0f; f <= 1.0; f += 0.25f)
+            {
+                drawList->AddLine(projection(f, 0.0f, 0.0f), projection(f, 1.0f, 0.0f), gridColor, 1.0f);
+            }
+
+            for(float t = 0.0f; t <= 1.01f; t += 0.25f)
+            {
+                drawList->AddLine(projection(0.0f, t, 0.0f), projection(1.0f, t, 0.0f), gridColor, 1.0f);
+            }
+
+            // Back walls grid (frequency wall at Time = 1.0) and (Time wall at frequency = 1.0)
+            for(float z = 0.0f; z <= 1.01f; z += 0.25f)
+            {
+                drawList->AddLine(projection(0.0f, 1.0f, z), projection(1.0f, 1.0f, z), gridColor, 1.0f);
+            }
+
+            for(float f = 0.0f; f <= 1.01f; f += 0.25f)
+            {
+                drawList->AddLine(projection(f, 1.0f, 0.0f), projection(f, 1.0f, 1.0f), gridColor, 1.0f);
+            }
+
+            for(float t = 0.0f; t <= 1.0f; t += 0.25f)
+            {
+                drawList->AddLine(projection(1.0f, t, 0.0f), projection(1.0f, t, 1.0f), gridColor, 1.0f);
+            }
+            
+            // Draw the outer outline axes (the posts for the box). (fx = 1, ty = 0): Time (right), Frequency (left) and Magnitude (up) 
+            drawList->AddLine(projection(0.0f, 0.0f, 0.0f), projection(0.0f, 0.0f, 0.0f), axisLineColor, 1.5f);     // Front left
+            drawList->AddLine(projection(0.0f, 0.0f, 0.0f), projection(0.0f, 1.0f, 0.0f), axisLineColor, 1.5f);     // Front right
+            drawList->AddLine(projection(1.0f, 1.0f, 1.0f), projection(1.0f, 1.0f, 1.0f), axisLineColor, 1.5f);     // Z axis main post (far right)
+
+            // Draw axis-ticks and text labels
+            char labelBuffer[32];
+            
+            // X-axis: Frequency (Hz) -> Goes from 200 to 1000 Hz along the leftside 
+            for(float f = 0.0f; f <= 1.01f; f += 0.25f)
+            {
+                float frequencyHz = 200.0f + f * 800.0f;
+                snprintf(labelBuffer, sizeof(labelBuffer), "%.0f", frequencyHz);
+                ImVec2 tickPosition = projection(f, 0.0f, 0.0f);
+
+                // Draw a small tick line out from the box
+                drawList->AddLine(tickPosition, ImVec2(tickPosition.x - 5, tickPosition.y + 2), axisLineColor, 1.0f);
+                drawList->AddText(ImVec2(tickPosition.x - 28, tickPosition.y + 4), textLabelColor, labelBuffer);
+            }
+
+            // Axis name Frequency
+            ImVec2 frequencyLabelPosition = projection(0.5f, -0.08f, 0.0f);
+            drawList->AddText(frequencyLabelPosition, textLabelColor, "frequency (Hz)");
+
+            // Y-axis: Time (ms) -> Goes from 0.0 to 20.0 ms along the right side
+            for(float t = 0.0f; t <= 1.01f; t += 0.25f)
+            {
+                float timeMs = t * 20.0f;
+                snprintf(labelBuffer, sizeof(labelBuffer), "%.1f", timeMs);
+                ImVec2 tickPosition = projection(0.0f, t, 0.0f);
+                drawList->AddLine(tickPosition, ImVec2(tickPosition.x + 5, tickPosition.y + 2), axisLineColor, 1.0f);
+                drawList->AddText(ImVec2(tickPosition.x + 8, tickPosition.y + 2), textLabelColor, labelBuffer);
+            }
+
+            // Axis name Time  
+            ImVec2 timeLabelPosition = projection(-0.08f, 0.5f, 0.0f);
+            drawList->AddText(timeLabelPosition, textLabelColor, "time (ms)");
+
+            // Z-axis: Amplitude -> goes from -1.00 to 1.00 vertically at the farthest corner
+            for(float z = 0.0f; z <= 1.01f; z += 0.25f)
+            {
+                float amplitudeValue = -1.0f + z * 2.0f;
+                snprintf(labelBuffer, sizeof(labelBuffer), "%.2f", amplitudeValue);
+                ImVec2 tickPosition = projection(1.0f, 1.0f, z);
+                drawList->AddLine(tickPosition, ImVec2(tickPosition.x + 6, tickPosition.y), axisLineColor, 1.0f);
+                drawList->AddText(ImVec2(tickPosition.x + 10, tickPosition.y - 6), textLabelColor, labelBuffer);
+            } 
+
+            // Axis name Amplitude
+            ImVec2 amplitudeLabelPosition = projection(1.0f, 1.0f, 1.08f);
+            drawList->AddText(ImVec2(amplitudeLabelPosition.x + 15, amplitudeLabelPosition.y - 15), textLabelColor, "Amplitude");
+            */
+
+            /*
             // Draw text with its right edge at the anchor point (used for labels on the left side and at the right border)
             auto addTextRightAligned = [&](ImVec2 _anchor, const char* _text)
             {
@@ -361,7 +446,15 @@ int main()
             addTextRightAligned(projection(-0.08f, 0, 0), "Frequency (MHz)");          // Beyond the left corner
             drawList->AddText(projection(1, 1.18f, 0), axisColor, "Time (History)");    // Beyond the right corner
             drawList->AddText(projection(1, 0, 1.08f), axisColor, "Magnitude (dB)");    // Above the back corner
+            */
 
+            // Draw the static axes in the back corner (fx = 1, ty = 0): Time (right), Frequency (left) and Magnitude (up)
+            ImU32 axisColor = IM_COL32(180, 180, 190, 100);                             // Weak alfa/opacity in order to let the Aurora pop up
+            drawList->AddLine(projection(1, 0, 0), projection(1, 1, 0), axisColor);     // Time axis (back-right edge)
+            drawList->AddLine(projection(1, 0, 0), projection(0, 0, 0), axisColor);     // Frequency axis (back-left edge)
+            drawList->AddLine(projection(1, 0, 0), projection(1, 0, 1), axisColor);     // Magnitude axis (up)
+
+            // The signals data / ridge lines (waterfall matrix in 3D)
             // Render layer 1: Ridge lines drawn back (oldest) to front (newest). Each segment is first filled with the background color so it hides the ridges behind it.
             // (The static topographic bottom)
             ImU32 fillColor = IM_COL32(25, 25, 30, 200);
@@ -369,6 +462,9 @@ int main()
             const int binStep = 8;                  // Draw every 8th frequency bin (256 points per ridge line)
             bool newestInFront = sinYaw > 0.0f;     // Which end of the time axis faces the viewer
             int rowCount = (waterfallRows - 1) / rowStep + 1;
+
+            //const float magnitudeMinDb = -20.0f;    // Floor of the Z-axis (dB)
+            //const float magnitudeMaxDb = 60.0f;     // Top of the Z
 
             auto normalizeDb = [&](float _dB)
             {
@@ -393,6 +489,9 @@ int main()
                     ImVec2 top1 = projection(fx1, ty, mz1);
                     drawList->AddQuadFilled(top0, top1, projection(fx1, ty, 0), projection(fx0, ty, 0), fillColor);
 
+                    // Fill the surface under the line to hide the ridges behind it (the topographic surface)
+                    //drawList->AddQuadFilled(top0, top1, projection(fx1, ty, 0.0f), projection(fx0, ty, 0.0f), ridgeFillColor);
+
                     // Color the line by magnitude with the same colormap as the waterfall heatmap 
                     ImU32 lineColor = ImGui::GetColorU32(ImPlot::SampleColormap(0.4f * (mz0 + mz1)));
                     drawList->AddLine(top0, top1, lineColor, 1.0f);
@@ -413,17 +512,75 @@ int main()
                 drawList->AddCircleFilled(screenPosition, 2.0f, particleColor, 4);
                 // Optional: Add a soft glowing "Aurora line" straight down towards the floor for deepth effect
                 ImVec2 groundPosition = projection(particle.frequencyNormalised, particle.timeNormalised, 0.0f);
-                drawList->AddLine(screenPosition, groundPosition, IM_COL32(static_cast<int>(particle.r * 255), static_cast<int>(particle.g * 255), static_cast<int>(particle.b * 255), static_cast<int>(particle.a * 40)), 1.0f);
+                drawList->AddLine(screenPosition, groundPosition, IM_COL32(static_cast<int>(particle.r * 255), static_cast<int>(particle.g * 255), static_cast<int>(particle.b * 255), static_cast<int>(particle.a * 35)), 1.0f);
             }
 
-            /*// Frequency tick labels along the front edge */ 
             // Frequency tick labels along the front-right edge, -0.50 (left) → +0.50 (right)
-            char tickLabel[16];
+            /*char tickLabel[16];
             for(float fx = 0.0f; fx <= 1.0f; fx += 0.25f)
             {
                 snprintf(tickLabel, sizeof(tickLabel), "%.2f", frequencyAxis.front() + fx * (frequencyAxis.back() - frequencyAxis.front()));
                 drawList->AddText(projection(fx, 1.02f, 0), axisColor, tickLabel);
-                //addTextRightAligned(projection(fx, 1.02f, 0), tickLabel);
+            }*/
+
+            // Draw frequency ticks along the back-left axis (X-axis)
+            // We add static steps, for example every 25:th % (corresponds into -0.5, -0.25, 0, 0.25, 0.5 MHz)
+            char tickLabel[16];
+            for(float fx = 0.0f; fx <= 1.0f; fx += 0.25f)
+            {
+                // Headpoint on the axis itself (at time = 0, bottom Z = 0)
+                ImVec2 axisPoint = projection(fx, 0.0f, 0.0f);
+
+                // Create a small tickline that points out in the Y-led (time = -0.02f)
+                ImVec2 tickEnd = projection(fx, -0.02f, 0.0f);
+
+                // Draw ticklines in the 3D space
+                drawList->AddLine(axisPoint, tickEnd, axisColor, 1.5f);
+
+                // Write a text at the 3D point
+                char frequencyTickLabel[16];
+                snprintf(frequencyTickLabel, sizeof(frequencyTickLabel), "%.2f M", frequencyAxis[static_cast<int>(fx * (fastFourierTransformSize - 1))]);
+                drawList->AddText(ImVec2(tickEnd.x - 20, tickEnd.y), axisColor, frequencyTickLabel);
+            }
+
+            // Draw time ticks along the right edge (Y-axis corresponds to row 0, 25, 50, 75, 100) 
+            for(int row = 0; row < waterfallRows; row += 25)
+            {
+                float ty = static_cast<float>(row) / (waterfallRows - 1);
+
+                // Headpoint on the axis itself (at frequency = 1, bottom Z = 0)
+                ImVec2 axisPoint = projection(1.0f, ty, 0.0f);
+
+                // Create a small tickline that points out in the X-led (frequency = 1.02f)
+                ImVec2 tickEnd = projection(1.02f, ty, 0.0f);
+
+                drawList->AddLine(axisPoint, tickEnd, axisColor, 1.5f);
+
+                // Write the time tick label at the 3D point (example: "T-0", "T-25", "T-50", "T-75", "T-100" rows back in time)
+                char timeTickLabel[16];
+                snprintf(timeTickLabel, sizeof(timeTickLabel), "T-%d", row);
+                drawList->AddText(ImVec2(tickEnd.x + 5, tickEnd.y - 7), axisColor, timeTickLabel);
+            }
+
+            // Draw magnitude ticks along the top edge (Z-axis corresponds to -20, 0, 20, 40, 60 dB)
+            for(float dbValue = magnitudeMinDb; dbValue <= magnitudeMaxDb; dbValue += 20.0f)
+            {
+                float mz = (dbValue - magnitudeMinDb) / (magnitudeMaxDb - magnitudeMinDb);  // Normalized magnitude value [0, 1]
+
+                // Headpoint on the axis itself (at frequency = 1 (fx = 1.0) back, time = 0 (ty = 0) back, Z = mz)
+                ImVec2 axisPoint = projection(1.0f, 0.0f, mz);
+
+                // Create a small tickline that points out in the Y-led perpendicul (time = 0.98f (fx = 0.98f))
+                ImVec2 tickEnd = projection(0.98f, 0.0f, mz);
+
+                drawList->AddLine(axisPoint, tickEnd, axisColor, 1.5f);
+
+                // Draw the dB tick label line in the 3D space
+                char dbTickLabel[16];
+                snprintf(dbTickLabel, sizeof(dbTickLabel), "%.0f bD", dbValue);
+                // Position the label at the left of the vertical axis 
+                ImVec2 textSize = ImGui::CalcTextSize(dbTickLabel);
+                drawList->AddText(ImVec2(tickEnd.x - textSize.x - 5, tickEnd.y - 7), axisColor, dbTickLabel);
             }
         }
 
