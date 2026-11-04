@@ -577,7 +577,7 @@ int main()
 
                 // Draw the dB tick label line in the 3D space
                 char dbTickLabel[16];
-                snprintf(dbTickLabel, sizeof(dbTickLabel), "%.0f bD", dbValue);
+                snprintf(dbTickLabel, sizeof(dbTickLabel), "%.0f dB", dbValue);
                 // Position the label at the left of the vertical axis 
                 ImVec2 textSize = ImGui::CalcTextSize(dbTickLabel);
                 drawList->AddText(ImVec2(tickEnd.x - textSize.x - 5, tickEnd.y - 7), axisColor, dbTickLabel);
