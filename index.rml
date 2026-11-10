@@ -1,0 +1,44 @@
+<rml>
+    <head>
+        <link type="text/rcss" href="auroraStyle.rcss"/>
+    </head>
+
+    <body>
+        <div id="appContainer" class="appContainer">
+            <!-- Left: Controlpanel -->
+            <div id="controlPanel" class="controlPanel">
+                <h1> AURORA Digital Signal Processing DSP</h1>
+                <div class="statusIndicator ready">
+                    SYSTEM ACTIVE
+                </div>
+
+                <div class="menuSection">
+                    <h2>Live Data Source</h2>
+                    <button id="buttonSimulation"> Simulate noise </button>
+                    <button id="buttonFile" class="active"> Folder: /data/live.iq </button>
+                </div>
+
+                <div class="cameraControls">
+                    <h2>3D Camera angles</h2>
+                    <p>Use left mouse button on the 3D view to rotate the view</p>
+                </div>
+            </div>
+
+            <!-- Right: 2x2 CAD like Dashboard-->
+            <div id="dashboardGridContainer" class="dashboardGridContainer">
+                <div class="gridCell" id="viewFront">
+                    <h2>FRONT VIEW - TIME</h2>
+                </div>
+                <div class="gridCell" id="viewLeft">
+                    <h2>LEFT VIEW - SPECTRUM</h2>
+                </div>
+                <div class="gridCell" id="viewTop">
+                    <h2>TOP VIEW - WATERFALL</h2>
+                </div>
+                <div class="gridCell" id="view3D">
+                    <h2>3D ISOMETRIC VIEW - AURORA</h2>
+                </div>
+            </div>
+        </div>
+    </body>
+</rml>

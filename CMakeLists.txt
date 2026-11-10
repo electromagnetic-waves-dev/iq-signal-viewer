@@ -6,18 +6,23 @@ if(NOT DEFINED CMAKE_TOOLCHAIN_FILE AND DEFINED ENV{VCPKG_ROOT})
     set(CMAKE_TOOLCHAIN_FILE "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake" CACHE STRING "vcpkg toolchain file")
 endif()
 
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 project(onboardingProject LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(FFTW3 CONFIG REQUIRED)   # vcpkg install fftw3
-find_package(glfw3 CONFIG REQUIRED)   # vcpkg install glfw3
-find_package(imgui CONFIG REQUIRED)   # vcpkg install "imgui[glfw-binding,opengl3-binding]"
-find_package(implot CONFIG REQUIRED)   # vcpkg install implot
+find_package(FFTW3 CONFIG REQUIRED)     # vcpkg install fftw3
+find_package(glfw3 CONFIG REQUIRED)     # vcpkg install glfw3
+find_package(imgui CONFIG REQUIRED)     # vcpkg install "imgui[glfw-binding,opengl3-binding]"
+find_package(implot CONFIG REQUIRED)    # vcpkg install implot
 find_package(OpenGL REQUIRED)
+find_package(RmlUi CONFIG REQUIRED)     # vcpkg install rmlui 
 
-add_executable(onboardingProject onboardingProject.cpp)
+add_executable(onboardingProject onboardingProject.cpp library/rmlui/RmlUi_Platform_GLFW.cpp library/rmlui/RmlUi_Renderer_GL3.cpp)
+
+target_include_directories(onboardingProject PRIVATE library/rmlui)
 
 target_link_libraries(onboardingProject PRIVATE
     FFTW3::fftw3
@@ -25,7 +30,11 @@ target_link_libraries(onboardingProject PRIVATE
     imgui::imgui
     implot::implot
     OpenGL::GL
+    RmlUi::RmlUi
 )
+
+# The exe runs from build/, so a relative "index.rml" would not be found
+target_compile_definitions(onboardingProject PRIVATE ASSET_DIR="${CMAKE_SOURCE_DIR}")
 
 # Hide Apple's "OpenGL is deprecated" warnings
 if(APPLE)
