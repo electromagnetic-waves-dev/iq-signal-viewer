@@ -17,6 +17,9 @@
 #include <RmlUi_Platform_GLFW.h>
 #include <RmlUi_Renderer_GL3.h>
 
+#include <random>               // std::mt19937, distributions
+#include <numeric>              // std::partial_sum
+
 #ifndef ASSET_DIR
 #define ASSET_DIR "."           // Fall back to th ecurrent working directory
 #endif
@@ -73,9 +76,9 @@ bool readNextLiveBlock(const std::string& _filename, std::unique_ptr<std::comple
 
 // --------------------------------------
 // Step 3: Structure for the digital aurora particles (1D-Logic)
-// Layer 5: Update the structure for a realistisk Aurora (Motion Blur & Veil effect)
+// Layer 5: Update the structure for a realistic Aurora (Motion Blur & Veil effect)
 // --------------------------------------
-struct AuroraParticle
+/*struct AuroraParticle
 {
     float frequencyNormalised;          // Normalise frequency [0.0, 1.0] (X-axis)
     float timeNormalised;               // Normalise time [0.0, 1.0] (Y-axis)
@@ -84,7 +87,71 @@ struct AuroraParticle
     float phaseOffset;                  // The particles unique phase movement in the sinus wave
     float lengthBlur;                   // Length of the particles vertical lightbeam (Motion blur)   
     float r, g, b, a;                   // Aurora colors and opacity (lifespan)
+    //bool isJammer;
+};*/
+
+struct AuroraParticle
+{
+    float fx;          // frequency position 0..1 (X-axis)
+    float ty;          // time position 0..1, 1 = newest (Y-axis)
+    float height;      // curtain height, set by the envelope at birth (Z-axis)
+    float event;       // 0 = calm, 1 = strong event; also sets the colour
+    float driftFx;     // sideways drift per block, so events make the curtain "boil"
+    float seed;        // per-particle random number, for flicker
 };
+
+// --------------------------------------
+// Aurora helpers (for a more realistic Aurora)
+// --------------------------------------
+struct AuroraColor 
+{
+    float r;
+    float g;
+    float b;
+};
+
+static AuroraColor mixColor(AuroraColor _aColor, AuroraColor _bColor, float _time)
+{
+    return { _aColor.r + (_bColor.r - _aColor.r) * _time, _aColor.g + (_bColor.g - _aColor.g) * _time, _aColor.b + (_bColor.b - _aColor.b) * _time };
+}
+
+static ImU32 toImU32(AuroraColor _cColor, float _alpha)
+{
+    return IM_COL32(static_cast<int>(_cColor.r * 255), static_cast<int>(_cColor.g * 255), static_cast<int>(_cColor.b * 255),
+                    static_cast<int>(std::clamp(_alpha, 0.0f, 1.0f) * 255));
+}
+
+// A quad with its own color at each corner -> the GPU draws a smooth gradient between them 
+static void addGradientQuad(ImDrawList* _drawList,
+                            ImVec2 _bottomLeft,
+                            ImVec2 _bottomRight, 
+                            ImVec2 _topRight,
+                            ImVec2 _topLeft,
+                            ImU32 _colorBottomLeft,
+                            ImU32 _colorBottomRight,
+                            ImU32 _colorTopRight,
+                            ImU32 _colorTopLeft)
+{
+    const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    _drawList->PrimReserve(6, 4);
+    ImDrawIdx first = static_cast<ImDrawIdx>(_drawList->_VtxCurrentIdx);    // read BEFORE writing vertices 
+    _drawList->PrimWriteVtx(_bottomLeft,  uv, _colorBottomLeft);
+    _drawList->PrimWriteVtx(_bottomRight, uv, _colorBottomRight);
+    _drawList->PrimWriteVtx(_topRight,    uv, _colorTopRight);
+    _drawList->PrimWriteVtx(_topLeft,     uv, _colorTopLeft); 
+    _drawList->PrimWriteIdx(first);
+    _drawList->PrimWriteIdx(first + 1);
+    _drawList->PrimWriteIdx(first + 2);
+    _drawList->PrimWriteIdx(first);
+    _drawList->PrimWriteIdx(first + 2);
+    _drawList->PrimWriteIdx(first + 3);
+}
+
+// Additive blending: light ADDS to what is behind it, like the real sky
+static void blendAdditive(const ImDrawList*, const ImDrawCmd*)
+{
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+}
 
 // --------------------------------------
 // Wire up the buttons RmlUi
@@ -115,7 +182,7 @@ int main()
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 
-    GLFWwindow* window = glfwCreateWindow(1280, 720, "Digital Signal Processing CAD-like viewer 3D - Aurora edition", NULL, NULL);
+    GLFWwindow* window = glfwCreateWindow(1280, 720, "Digital Signal Processing CAD-like viewer 3D - Layer 5 Aurora", NULL, NULL);
     if(!window)
     {
         glfwTerminate();
@@ -220,7 +287,17 @@ int main()
 
     // Preallocate particle buffer for the Digital Aurora (Keep max 5000 aktive sandparticles)
     std::vector<AuroraParticle> auroraCloud;
-    const size_t maxParticles = 5000;
+    //const size_t maxParticles = 3000;       // Denser and more focused light beams
+    //float globalPhaseTracker = 0.0f;        // Keeps track of the aurora (Northen Lights) rolling over time 
+    const size_t maxParticles = 8000;       // 8 to 68 per block × 100 blocks of history
+
+    float envelopeBaselineDb = 0.0f;        // "normal" signal power, adapts slowly
+    bool envelopeBaselineReady = false; 
+
+    std::mt19937 rng(1234);
+    std::uniform_real_distribution<float> uniform01(0.0f, 1.0f);
+    std::normal_distribution<float> gauss(0.0f, 1.0f);
+    std::vector<float> spawnCdf(fastFourierTransformSize); // reused every frame (no allocations in the loop) 
 
     // 3D view camera angel (radians). Defaults reproduce the true isometric view: yaw 45°, pitch 35.26°
     float defaultViewYawValue = 0.785398f;
@@ -256,6 +333,8 @@ int main()
             ImGui::SetNextWindowSize({size.x / scaleFactor, size.y / scaleFactor});
             ImGui::Begin(_cellId, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground);
         };
+
+        //globalPhaseTracker += 0.02f;        // Update the fields rolling movement in 60 FPS 
 
         //listener.useSimulation = true;
         //if(listener.useSimulation)
@@ -343,31 +422,35 @@ int main()
         const float magnitudeMinDb = -20.0f;
         const float magnitudeMaxDb = 60.0f;
 
-        // Sample for every 8:th frequency for an airy particle cloud  
-        for(int n = 0; n < fastFourierTransformSize; n += 8) 
+        // Sample for every 32:th frequency for an airy particle cloud  
+        /*for(int n = 0; n < fastFourierTransformSize; n += 12) 
         {
             float dB = guiFrequencyMagnitude[n];
-            if(dB > -10.0f)     // Threshold value: Create only particles where there is actual energy/noise
+            if(dB > -5.0f)     //-5.0f // Threshold value: Create only particles where there is actual energy/noise
             {
                 AuroraParticle particle;
                 particle.frequencyNormalised = static_cast<float>(n) / (fastFourierTransformSize - 1);
                 particle.timeNormalised = 1.0f;     // Born/Created at the very front, leading edge of time (at the user's end)
                 particle.magnitudeNormalised = std::clamp((dB - magnitudeMinDb) / (magnitudeMaxDb - magnitudeMinDb), 0.0f, 1.0f);
+                particle.phaseOffset = particle.frequencyNormalised * 8.0f;        // Creates a rolling wave structure
 
-                // Anomalydetection: If the signal is extremly strong (for example a Jammer > 40dB) -> Lights up in a cosmic purple/red!
-                if(dB > 40.0f)
+                // Motion Blur: Higher effect/power gives larger and powerful lightbeam wave structur 
+                particle.lengthBlur = 0.05f + (particle.magnitudeNormalised * 0.25f);
+
+                // Anomalydetection: If the signal is extremly strong (for example a Jammer > 40dB) -> Lights up in a cosmic purple/magenta!
+                if(dB > 35.0f)
                 {
                     // Intensive magenta
-                    particle.r = 0.2f;
-                    particle.g = 0.9f;
-                    particle.b = 0.4f;
+                    particle.r = 1.0f;
+                    particle.g = 0.1f;
+                    particle.b = 0.6f;
                 }
                 else 
                 {
                     // Ideal image: Normal signal and noise shine in a beautiful aurora green
-                    particle.r = 0.2f;
+                    particle.r = 0.1f;
                     particle.g = 0.9f;
-                    particle.b = 0.4f;
+                    particle.b = 0.3f;
                 }
 
                 particle.a = 1.0f; // Full lightstrength(opacity) when born/created
@@ -379,8 +462,8 @@ int main()
         // Update particles positions and tone/fade them out (time evolution)
         for(auto& particle : auroraCloud)
         {
-            particle.timeNormalised -= 0.005f;  // Rolles slowly backwards in time (against the back walls)
-            particle.a -= 0.005f;               // Fades out smoothly into the background/surrounding
+            particle.timeNormalised -= 0.025f; //0.025f; //0.006f;  // Rolles slowly backwards in time (against the back walls). Connected to the T-100 axis
+            particle.a -= 0.025f; //0.025f; //0.006f;               // Fades out smoothly into the background/surrounding
         } 
 
         // Clear/delete dead particles from the vector in order to keep the buffer/memory clean
@@ -390,353 +473,89 @@ int main()
         if(auroraCloud.size() > maxParticles)
         {
             auroraCloud.erase(auroraCloud.begin(), auroraCloud.begin() + (auroraCloud.size() - maxParticles));
+        }*/
+
+        // added 2026 11 16
+        // --------------------------------------
+        // ENVELOPE DETECTOR: |I + jQ| -> block power -> event level (WHEN and HOW MUCH)
+        // --------------------------------------
+        double powerSum = 0.0;
+        for (int n = 0; n < fastFourierTransformSize; ++n)
+        {
+            powerSum += std::norm(timeDomainRawSignal[n]);   // std::norm = I² + Q² = |x|²  (NOT "normalise"!)
         }
+        float blockPowerDb = 10.0f * std::log10(static_cast<float>(powerSum / fastFourierTransformSize) + 1e-12f);
+
+        if (!envelopeBaselineReady)
+        {
+            envelopeBaselineDb = blockPowerDb;
+            envelopeBaselineReady = true;
+        }
+        float eventDb = blockPowerDb - envelopeBaselineDb;
+
+        // Fast adaptation while calm, very slow during an event (so an event shows up but cannot last forever)
+        float baselineRate = (std::fabs(eventDb) < 3.0f) ? 0.01f : 0.0002f;
+        envelopeBaselineDb += (blockPowerDb - envelopeBaselineDb) * baselineRate;
+
+        float eventLevel = std::clamp(eventDb / 12.0f, 0.0f, 1.0f);   // +12 dB (your jammer) -> 1.0
+
+        // --------------------------------------
+        // SPAWNER: WHERE = random frequency, weighted by spectral power above the noise floor
+        // --------------------------------------
+        std::vector<float> sortedSpectrum(guiFrequencyMagnitude.begin(), guiFrequencyMagnitude.end());
+        std::nth_element(sortedSpectrum.begin(), sortedSpectrum.begin() + fastFourierTransformSize / 2, sortedSpectrum.end());
+        float noiseFloorDb = sortedSpectrum[fastFourierTransformSize / 2];   // the median bin = the noise floor
+
+        for (int n = 0; n < fastFourierTransformSize; ++n)
+        {
+            float aboveFloorDb = guiFrequencyMagnitude[n] - noiseFloorDb;
+            spawnCdf[n] = (aboveFloorDb > 10.0f) ? std::pow(10.0f, aboveFloorDb / 10.0f) : 0.0f;   // linear power, signals only
+            //spawnCdf[n] = (aboveFloorDb > 5.0f) ? std::pow(10.0f, aboveFloorDb / 10.0f) : 0.0f;   // linear power, signals only
+        }
+        std::partial_sum(spawnCdf.begin(), spawnCdf.end(), spawnCdf.begin());   // running total -> cumulative distribution
+        float totalWeight = spawnCdf.back();
+
+        //int spawnCount = 24 + static_cast<int>(60.0f * eventLevel);   // (8 +) events emit far more particles
+        int spawnCount = 16 + static_cast<int>(24.0f * eventLevel);   // events emit far more particles
+        for (int s = 0; s < spawnCount && totalWeight > 0.0f; ++s)
+        {
+            // Pick a bin: random number in [0, total) -> the first bin whose running total exceeds it
+            float pick = uniform01(rng) * totalWeight;
+            int bin = static_cast<int>(std::upper_bound(spawnCdf.begin(), spawnCdf.end(), pick) - spawnCdf.begin());
+            bin = std::min(bin, fastFourierTransformSize - 1);
+
+            AuroraParticle particle;
+            particle.fx      = static_cast<float>(bin) / (fastFourierTransformSize - 1) + 0.004f * gauss(rng);
+            particle.ty      = 1.0f;                                              // born at the newest edge
+            particle.height  = (0.12f + 0.45f * eventLevel) * (0.7f + 0.6f * uniform01(rng));   // the envelope sets the height
+            particle.event   = eventLevel;
+            particle.driftFx = 0.0015f * eventLevel * gauss(rng);
+            particle.seed    = uniform01(rng) * 100.0f;
+            auroraCloud.push_back(particle);
+        }
+
+        // --------------------------------------
+        // UPDATE: one waterfall row per block, so particles stay locked to the data under them
+        // --------------------------------------
+        const float blockStep = 1.0f / (waterfallRows - 1);
+        for (auto& particle : auroraCloud)
+        {
+            particle.ty -= blockStep;
+            particle.fx += particle.driftFx;
+        }
+        auroraCloud.erase(std::remove_if(auroraCloud.begin(), auroraCloud.end(), [](const AuroraParticle& _particle)
+            { return _particle.ty < 0.0f || _particle.fx < 0.0f || _particle.fx > 1.0f; }), auroraCloud.end());
+
+        if (auroraCloud.size() > maxParticles)   // the oldest are at the front
+        {
+            auroraCloud.erase(auroraCloud.begin(), auroraCloud.begin() + (auroraCloud.size() - maxParticles));
+        }
+        // end added 2026 11 16
 
         // --------------------------------------
         // Draw GUI-DASHBOARD (the linear window)
         // SET THE GUI ARCHITUCTURE: The 4 projectionviews (time-domain, frequency-domain, waterfall I/Q-constellation, and Isometric 3D-view) Data to be visualized 
         // --------------------------------------
-        /*ImGui::SetNextWindowPos(ImVec2(0, 0));
-        ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
-        ImGui::Begin("Digital Signal Processing (DSP) CAD like Dashboard", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
-
-        // Create 2 columns (Left and Right side)
-        ImGui::Columns(2, "CadLikeLayout", true);
-
-        // --------------------------------------
-        // VRA 1: Front view (Time domain view of the raw signal via ImPlot)
-        // --------------------------------------
-        ImGui::Text("FRONT VIEW - TIME DOMAIN (raw signal)");
-        if(ImPlot::BeginPlot("##TimeDomain", ImVec2(-1, 320)))
-        {
-            ImPlot::SetupAxes("Time (us)", "Amplitude (V)");
-            ImPlot::PlotLine("I-component", timeAxis.data(), guiTimeInPhase.data(), fastFourierTransformSize);
-            ImPlot::EndPlot();
-        }
-
-        ImGui::NextColumn(); // Move to the right column
-
-        // --------------------------------------
-        // VIEW 2: Left view (Frequency domain view via ImPlot)
-        // --------------------------------------
-        ImGui::Text("LEFT VIEW - FREQUENCY DOMAIN (FFT-Spectrum)");
-        if(ImPlot::BeginPlot("##FrequencyDomain", ImVec2(-1, 320)))
-        {
-            ImPlot::SetupAxes("Frequency (MHz)", "Effect (dB)");
-            ImPlot::PlotLine("Spectrum", frequencyAxis.data(), guiFrequencyMagnitude.data(), fastFourierTransformSize);
-            ImPlot::EndPlot();
-        }
-
-        ImGui::NextColumn(); // Move to the next row, left column
-        
-        // --------------------------------------
-        // VIEW 3: Top view (Waterfall plot / I/Q constellation / Spectrogram Matrix via ImPlot Heatmap)
-        // --------------------------------------
-        ImGui::Text("TOP VIEW - WATERFALL PLOT HISTORY");
-        if(ImPlot::BeginPlot("##Waterfall", ImVec2(-1, 320)))
-        {
-            ImPlot::SetupAxes("Frequency (MHz)", "Time (History)");
-            ImPlot::PlotHeatmap("Waterfall", waterfallPlotMatrix.data(), waterfallRows, fastFourierTransformSize, -100.0f, 20.0f, nullptr);
-            ImPlot::EndPlot();
-        }
-
-        ImGui::NextColumn(); // Move to the last column (bottom right)
-
-        // --------------------------------------
-        // VIEW 4: Isometic 3D view (The holistic view of the signal. The 3D view is a combination of the time-domain, frequency-domain, and waterfall plot. It provides a comprehensive understanding of the signal's behavior over time and frequency.) 
-        // With digital Aurora (3D runtime)
-        // --------------------------------------
-        ImGui::Text("3D ISOMETRIC VIEW - Digital Aurora (Rotation support via drag)");
-        //ImPlot is 2D only, so the 3D view is projected by hand onto an ImGui draw list (X = Time, Y = Frequency (row), Z = Magnitude (dB))
-        if(ImGui::BeginChild("##3D Isometric", ImVec2(-1, 320), true))
-        {
-            ImDrawList* drawList = ImGui::GetWindowDrawList();
-            ImVec2 canvasPosition = ImGui::GetCursorScreenPos();
-            ImVec2 canvasSize = ImGui::GetContentRegionAvail();
-
-            // An invisible button covering the canvas catches the mouse: drag to rotate, double-click to reset
-            ImGui::InvisibleButton("##Rotate3D", canvasSize);
-            if(ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
-            {
-                viewYaw += ImGui::GetIO().MouseDelta.x * 0.01f;
-                viewPitch = std::clamp(viewPitch + ImGui::GetIO().MouseDelta.y * 0.01f, 0.1f, 1.5f); // Never look from below the floor
-            }
-
-            if(ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-            {
-                viewYaw = defaultViewYawValue;
-                viewPitch = defaultViewPitchValue;
-            }
-
-            / *const float magnitudeMinDb = -20.0f;    // Floor of the Z-axis (dB)
-            const float magnitudeMaxDb = 60.0f;     // Top of the Z-axis (dB)
-            const int rowStep = 4;                  // Draw every 4th history row (25 ridge lines)
-            const int binStep = 4;                  // Draw every 4th frequency bin (256 points per ridge line)
-
-            // Isometric projection: X and Y axes 30 degress from horizontal, Z straight up. Fit the box inside the canvas. 
-            const float cos30 = 0.8660254f;
-            const float sin30 = 0.5f;* /
-
-            // Isometric projection: X and Y axes 30 degress from horizontal, Z straight up. Fit the box inside the canvas. 
-            // Calculate camera projection dynamically from the users Sliders/Drag. Scaling and mathmatical center 
-            float groundScale = std::min(canvasSize.x * 0.85f / 1.732f, canvasSize.y * 0.85f / 1.6f);
-            float heightScale = groundScale * 0.5f;
-
-            ImVec2 center(canvasPosition.x + canvasSize.x * 0.5f, canvasPosition.y + canvasSize.y * 0.55f);
-            float viewScale = groundScale * 1.2247f;        // Matches the old isometric size at the default angles 
-            float cosYaw = std::cos(viewYaw);
-            float sinYaw = std::sin(viewYaw);
-            float heightFactor = heightScale * std::cos(viewPitch);
-            
-            // Universall Lambda function for the projection: Transformes 3D (X=Frequency, Y=Time, Z=Amplitude) into 2D screen coordinates
-            // _fx:, _ty:, _mz: [0, 1] (where 0 is the bottom, 0.5 the middle, 1 is the top of Z)
-            auto projection = [&](float _fx, float _ty, float _mz)
-            {
-                float u = _fx - 0.5f;   //(1.0f - _fx) - 0.5f;              // Frequency, flipped as before, centred on 0
-                float v = _ty - 0.5f;                       // Time, centred on 0
-                float screenX = v * cosYaw - u * sinYaw;
-                float depth = u * cosYaw + v * sinYaw;      // Distance toward the viewer along the ground
-
-                //return ImVec2(center.x + screenX * viewScale, center.y + depth * std::sin(viewPitch) * viewScale - _mz * heightFactor);
-                // _mz transformed so that 0.5 is the middle line (0.0 V) on the z-axis
-                return ImVec2(center.x + screenX * viewScale, center.y + depth * std::sin(viewPitch) * viewScale - (_mz - 0.5) * heightFactor * 2.0f);
-            };
-
-            // Color definitions 
-            / *ImU32 gridColor = IM_COL32(210, 210, 210, 127);
-            ImU32 axisLineColor = IM_COL32(100, 100, 100, 255);
-            ImU32 textLabelColor = IM_COL32(50, 50, 50, 255);
-            ImU32 ridgeFillColor = IM_COL32(25, 25, 30, 200);
-
-            // Draw 3D-Box and grid (floor and walls. MATPLOTLIB style) 
-            // Floor grid (Constant Z = 0, which is -1.0 V)
-            for(float f = 0.0f; f <= 1.0; f += 0.25f)
-            {
-                drawList->AddLine(projection(f, 0.0f, 0.0f), projection(f, 1.0f, 0.0f), gridColor, 1.0f);
-            }
-
-            for(float t = 0.0f; t <= 1.01f; t += 0.25f)
-            {
-                drawList->AddLine(projection(0.0f, t, 0.0f), projection(1.0f, t, 0.0f), gridColor, 1.0f);
-            }
-
-            // Back walls grid (frequency wall at Time = 1.0) and (Time wall at frequency = 1.0)
-            for(float z = 0.0f; z <= 1.01f; z += 0.25f)
-            {
-                drawList->AddLine(projection(0.0f, 1.0f, z), projection(1.0f, 1.0f, z), gridColor, 1.0f);
-            }
-
-            for(float f = 0.0f; f <= 1.01f; f += 0.25f)
-            {
-                drawList->AddLine(projection(f, 1.0f, 0.0f), projection(f, 1.0f, 1.0f), gridColor, 1.0f);
-            }
-
-            for(float t = 0.0f; t <= 1.0f; t += 0.25f)
-            {
-                drawList->AddLine(projection(1.0f, t, 0.0f), projection(1.0f, t, 1.0f), gridColor, 1.0f);
-            }
-            
-            // Draw the outer outline axes (the posts for the box). (fx = 1, ty = 0): Time (right), Frequency (left) and Magnitude (up) 
-            drawList->AddLine(projection(0.0f, 0.0f, 0.0f), projection(0.0f, 0.0f, 0.0f), axisLineColor, 1.5f);     // Front left
-            drawList->AddLine(projection(0.0f, 0.0f, 0.0f), projection(0.0f, 1.0f, 0.0f), axisLineColor, 1.5f);     // Front right
-            drawList->AddLine(projection(1.0f, 1.0f, 1.0f), projection(1.0f, 1.0f, 1.0f), axisLineColor, 1.5f);     // Z axis main post (far right)
-
-            // Draw axis-ticks and text labels
-            char labelBuffer[32];
-            
-            // X-axis: Frequency (Hz) -> Goes from 200 to 1000 Hz along the leftside 
-            for(float f = 0.0f; f <= 1.01f; f += 0.25f)
-            {
-                float frequencyHz = 200.0f + f * 800.0f;
-                snprintf(labelBuffer, sizeof(labelBuffer), "%.0f", frequencyHz);
-                ImVec2 tickPosition = projection(f, 0.0f, 0.0f);
-
-                // Draw a small tick line out from the box
-                drawList->AddLine(tickPosition, ImVec2(tickPosition.x - 5, tickPosition.y + 2), axisLineColor, 1.0f);
-                drawList->AddText(ImVec2(tickPosition.x - 28, tickPosition.y + 4), textLabelColor, labelBuffer);
-            }
-
-            // Axis name Frequency
-            ImVec2 frequencyLabelPosition = projection(0.5f, -0.08f, 0.0f);
-            drawList->AddText(frequencyLabelPosition, textLabelColor, "frequency (Hz)");
-
-            // Y-axis: Time (ms) -> Goes from 0.0 to 20.0 ms along the right side
-            for(float t = 0.0f; t <= 1.01f; t += 0.25f)
-            {
-                float timeMs = t * 20.0f;
-                snprintf(labelBuffer, sizeof(labelBuffer), "%.1f", timeMs);
-                ImVec2 tickPosition = projection(0.0f, t, 0.0f);
-                drawList->AddLine(tickPosition, ImVec2(tickPosition.x + 5, tickPosition.y + 2), axisLineColor, 1.0f);
-                drawList->AddText(ImVec2(tickPosition.x + 8, tickPosition.y + 2), textLabelColor, labelBuffer);
-            }
-
-            // Axis name Time  
-            ImVec2 timeLabelPosition = projection(-0.08f, 0.5f, 0.0f);
-            drawList->AddText(timeLabelPosition, textLabelColor, "time (ms)");
-
-            // Z-axis: Amplitude -> goes from -1.00 to 1.00 vertically at the farthest corner
-            for(float z = 0.0f; z <= 1.01f; z += 0.25f)
-            {
-                float amplitudeValue = -1.0f + z * 2.0f;
-                snprintf(labelBuffer, sizeof(labelBuffer), "%.2f", amplitudeValue);
-                ImVec2 tickPosition = projection(1.0f, 1.0f, z);
-                drawList->AddLine(tickPosition, ImVec2(tickPosition.x + 6, tickPosition.y), axisLineColor, 1.0f);
-                drawList->AddText(ImVec2(tickPosition.x + 10, tickPosition.y - 6), textLabelColor, labelBuffer);
-            } 
-
-            // Axis name Amplitude
-            ImVec2 amplitudeLabelPosition = projection(1.0f, 1.0f, 1.08f);
-            drawList->AddText(ImVec2(amplitudeLabelPosition.x + 15, amplitudeLabelPosition.y - 15), textLabelColor, "Amplitude");
-            * /
-
-            / *
-            // Draw text with its right edge at the anchor point (used for labels on the left side and at the right border)
-            auto addTextRightAligned = [&](ImVec2 _anchor, const char* _text)
-            {
-                ImVec2 textSize = ImGui::CalcTextSize(_text);
-                drawList->AddText(ImVec2(_anchor.x - textSize.x, _anchor.y), axisColor, _text);
-            };
-
-            addTextRightAligned(projection(-0.08f, 0, 0), "Frequency (MHz)");          // Beyond the left corner
-            drawList->AddText(projection(1, 1.18f, 0), axisColor, "Time (History)");    // Beyond the right corner
-            drawList->AddText(projection(1, 0, 1.08f), axisColor, "Magnitude (dB)");    // Above the back corner
-            * /
-
-            // Draw the static axes in the back corner (fx = 1, ty = 0): Time (right), Frequency (left) and Magnitude (up)
-            ImU32 axisColor = IM_COL32(180, 180, 190, 100);                             // Weak alfa/opacity in order to let the Aurora pop up
-            drawList->AddLine(projection(1, 0, 0), projection(1, 1, 0), axisColor);     // Time axis (back-right edge)
-            drawList->AddLine(projection(1, 0, 0), projection(0, 0, 0), axisColor);     // Frequency axis (back-left edge)
-            drawList->AddLine(projection(1, 0, 0), projection(1, 0, 1), axisColor);     // Magnitude axis (up)
-
-            // The signals data / ridge lines (waterfall matrix in 3D)
-            // Render layer 1: Ridge lines drawn back (oldest) to front (newest). Each segment is first filled with the background color so it hides the ridges behind it.
-            // (The static topographic bottom)
-            ImU32 fillColor = IM_COL32(25, 25, 30, 200);
-            const int rowStep = 4;                  // Draw every 4th history row (25 ridge lines)
-            const int binStep = 8;                  // Draw every 8th frequency bin (256 points per ridge line)
-            bool newestInFront = sinYaw > 0.0f;     // Which end of the time axis faces the viewer
-            int rowCount = (waterfallRows - 1) / rowStep + 1;
-
-            //const float magnitudeMinDb = -20.0f;    // Floor of the Z-axis (dB)
-            //const float magnitudeMaxDb = 60.0f;     // Top of the Z
-
-            auto normalizeDb = [&](float _dB)
-            {
-                return std::clamp((_dB - magnitudeMinDb) / (magnitudeMaxDb - magnitudeMinDb), 0.0f, 1.0f);
-            };
-
-            for(int i = 0; i < rowCount; ++i)
-            {
-                int row = waterfallRows - 1 - (newestInFront ? i : rowCount - 1 - i) * rowStep;
-                
-                const float* spectrumRow = &waterfallPlotMatrix[row * fastFourierTransformSize];
-                float ty = 1.0f - static_cast<float>(row) / (waterfallRows - 1);
-
-                for(int n = 0; n + binStep < fastFourierTransformSize; n += binStep)
-                {
-                    float fx0 = static_cast<float>(n) / (fastFourierTransformSize - 1);
-                    float fx1 = static_cast<float>(n + binStep) / (fastFourierTransformSize - 1);
-                    float mz0 = normalizeDb(spectrumRow[n]);
-                    float mz1 = normalizeDb(spectrumRow[n + binStep]);
-
-                    ImVec2 top0 = projection(fx0, ty, mz0);
-                    ImVec2 top1 = projection(fx1, ty, mz1);
-                    drawList->AddQuadFilled(top0, top1, projection(fx1, ty, 0), projection(fx0, ty, 0), fillColor);
-
-                    // Fill the surface under the line to hide the ridges behind it (the topographic surface)
-                    //drawList->AddQuadFilled(top0, top1, projection(fx1, ty, 0.0f), projection(fx0, ty, 0.0f), ridgeFillColor);
-
-                    // Color the line by magnitude with the same colormap as the waterfall heatmap 
-                    ImU32 lineColor = ImGui::GetColorU32(ImPlot::SampleColormap(0.4f * (mz0 + mz1)));
-                    drawList->AddLine(top0, top1, lineColor, 1.0f);
-                }
-            }
-
-            // --------------------------------------
-            // Render layer 2: Apply the digital Aurora particle cloud!
-            // --------------------------------------
-            for(const auto& particle : auroraCloud)
-            {
-                // Project the particles 3D position (Time, Frequency, Effect) to the screen
-                ImVec2 screenPosition = projection(particle.frequencyNormalised, particle.timeNormalised, particle.magnitudeNormalised);
-                // Convert the particle colors to the ImGui-colorformat (RGBA)
-                ImU32 particleColor = IM_COL32(static_cast<int>(particle.r * 255), static_cast<int>(particle.g * 255), static_cast<int>(particle.b * 255), static_cast<int>(particle.a * 255));
-
-                // Draw the particles like hovering sandparticles (circle with 2 pixels radie)
-                drawList->AddCircleFilled(screenPosition, 2.0f, particleColor, 4);
-                // Optional: Add a soft glowing "Aurora line" straight down towards the floor for deepth effect
-                ImVec2 groundPosition = projection(particle.frequencyNormalised, particle.timeNormalised, 0.0f);
-                drawList->AddLine(screenPosition, groundPosition, IM_COL32(static_cast<int>(particle.r * 255), static_cast<int>(particle.g * 255), static_cast<int>(particle.b * 255), static_cast<int>(particle.a * 35)), 1.0f);
-            }
-
-            // Frequency tick labels along the front-right edge, -0.50 (left) → +0.50 (right)
-            / *char tickLabel[16];
-            for(float fx = 0.0f; fx <= 1.0f; fx += 0.25f)
-            {
-                snprintf(tickLabel, sizeof(tickLabel), "%.2f", frequencyAxis.front() + fx * (frequencyAxis.back() - frequencyAxis.front()));
-                drawList->AddText(projection(fx, 1.02f, 0), axisColor, tickLabel);
-            }* /
-
-            // Draw frequency ticks along the back-left axis (X-axis)
-            // We add static steps, for example every 25:th % (corresponds into -0.5, -0.25, 0, 0.25, 0.5 MHz)
-            char tickLabel[16];
-            for(float fx = 0.0f; fx <= 1.0f; fx += 0.25f)
-            {
-                // Headpoint on the axis itself (at time = 0, bottom Z = 0)
-                ImVec2 axisPoint = projection(fx, 0.0f, 0.0f);
-
-                // Create a small tickline that points out in the Y-led (time = -0.02f)
-                ImVec2 tickEnd = projection(fx, -0.02f, 0.0f);
-
-                // Draw ticklines in the 3D space
-                drawList->AddLine(axisPoint, tickEnd, axisColor, 1.5f);
-
-                // Write a text at the 3D point
-                char frequencyTickLabel[16];
-                snprintf(frequencyTickLabel, sizeof(frequencyTickLabel), "%.2f M", frequencyAxis[static_cast<int>(fx * (fastFourierTransformSize - 1))]);
-                drawList->AddText(ImVec2(tickEnd.x - 20, tickEnd.y), axisColor, frequencyTickLabel);
-            }
-
-            // Draw time ticks along the right edge (Y-axis corresponds to row 0, 25, 50, 75, 100) 
-            for(int row = 0; row < waterfallRows; row += 25)
-            {
-                float ty = static_cast<float>(row) / (waterfallRows - 1);
-
-                // Headpoint on the axis itself (at frequency = 1, bottom Z = 0)
-                ImVec2 axisPoint = projection(1.0f, ty, 0.0f);
-
-                // Create a small tickline that points out in the X-led (frequency = 1.02f)
-                ImVec2 tickEnd = projection(1.02f, ty, 0.0f);
-
-                drawList->AddLine(axisPoint, tickEnd, axisColor, 1.5f);
-
-                // Write the time tick label at the 3D point (example: "T-0", "T-25", "T-50", "T-75", "T-100" rows back in time)
-                char timeTickLabel[16];
-                snprintf(timeTickLabel, sizeof(timeTickLabel), "T-%d", row);
-                drawList->AddText(ImVec2(tickEnd.x + 5, tickEnd.y - 7), axisColor, timeTickLabel);
-            }
-
-            // Draw magnitude ticks along the top edge (Z-axis corresponds to -20, 0, 20, 40, 60 dB)
-            for(float dbValue = magnitudeMinDb; dbValue <= magnitudeMaxDb; dbValue += 20.0f)
-            {
-                float mz = (dbValue - magnitudeMinDb) / (magnitudeMaxDb - magnitudeMinDb);  // Normalized magnitude value [0, 1]
-
-                // Headpoint on the axis itself (at frequency = 1 (fx = 1.0) back, time = 0 (ty = 0) back, Z = mz)
-                ImVec2 axisPoint = projection(1.0f, 0.0f, mz);
-
-                // Create a small tickline that points out in the Y-led perpendicul (time = 0.98f (fx = 0.98f))
-                ImVec2 tickEnd = projection(0.98f, 0.0f, mz);
-
-                drawList->AddLine(axisPoint, tickEnd, axisColor, 1.5f);
-
-                // Draw the dB tick label line in the 3D space
-                char dbTickLabel[16];
-                snprintf(dbTickLabel, sizeof(dbTickLabel), "%.0f dB", dbValue);
-                // Position the label at the left of the vertical axis 
-                ImVec2 textSize = ImGui::CalcTextSize(dbTickLabel);
-                drawList->AddText(ImVec2(tickEnd.x - textSize.x - 5, tickEnd.y - 7), axisColor, dbTickLabel);
-            }
-        }*/
 
         placeInCell("viewFront");   // The time-domain ImPlot code
         // --------------------------------------
@@ -790,15 +609,6 @@ int main()
                 viewPitch = defaultViewPitchValue;
             }
 
-            /*const float magnitudeMinDb = -20.0f;    // Floor of the Z-axis (dB)
-            const float magnitudeMaxDb = 60.0f;     // Top of the Z-axis (dB)
-            const int rowStep = 4;                  // Draw every 4th history row (25 ridge lines)
-            const int binStep = 4;                  // Draw every 4th frequency bin (256 points per ridge line)
-
-            // Isometric projection: X and Y axes 30 degress from horizontal, Z straight up. Fit the box inside the canvas. 
-            const float cos30 = 0.8660254f;
-            const float sin30 = 0.5f;*/
-
             // Isometric projection: X and Y axes 30 degress from horizontal, Z straight up. Fit the box inside the canvas. 
             // Calculate camera projection dynamically from the users Sliders/Drag. Scaling and mathmatical center 
             float groundScale = std::min(canvasSize.x * 0.85f / 1.732f, canvasSize.y * 0.85f / 1.6f);
@@ -824,106 +634,6 @@ int main()
                 return ImVec2(center.x + screenX * viewScale, center.y + depth * std::sin(viewPitch) * viewScale - (_mz - 0.5) * heightFactor * 2.0f);
             };
 
-            // Color definitions 
-            /*ImU32 gridColor = IM_COL32(210, 210, 210, 127);
-            ImU32 axisLineColor = IM_COL32(100, 100, 100, 255);
-            ImU32 textLabelColor = IM_COL32(50, 50, 50, 255);
-            ImU32 ridgeFillColor = IM_COL32(25, 25, 30, 200);
-
-            // Draw 3D-Box and grid (floor and walls. MATPLOTLIB style) 
-            // Floor grid (Constant Z = 0, which is -1.0 V)
-            for(float f = 0.0f; f <= 1.0; f += 0.25f)
-            {
-                drawList->AddLine(projection(f, 0.0f, 0.0f), projection(f, 1.0f, 0.0f), gridColor, 1.0f);
-            }
-
-            for(float t = 0.0f; t <= 1.01f; t += 0.25f)
-            {
-                drawList->AddLine(projection(0.0f, t, 0.0f), projection(1.0f, t, 0.0f), gridColor, 1.0f);
-            }
-
-            // Back walls grid (frequency wall at Time = 1.0) and (Time wall at frequency = 1.0)
-            for(float z = 0.0f; z <= 1.01f; z += 0.25f)
-            {
-                drawList->AddLine(projection(0.0f, 1.0f, z), projection(1.0f, 1.0f, z), gridColor, 1.0f);
-            }
-
-            for(float f = 0.0f; f <= 1.01f; f += 0.25f)
-            {
-                drawList->AddLine(projection(f, 1.0f, 0.0f), projection(f, 1.0f, 1.0f), gridColor, 1.0f);
-            }
-
-            for(float t = 0.0f; t <= 1.0f; t += 0.25f)
-            {
-                drawList->AddLine(projection(1.0f, t, 0.0f), projection(1.0f, t, 1.0f), gridColor, 1.0f);
-            }
-            
-            // Draw the outer outline axes (the posts for the box). (fx = 1, ty = 0): Time (right), Frequency (left) and Magnitude (up) 
-            drawList->AddLine(projection(0.0f, 0.0f, 0.0f), projection(0.0f, 0.0f, 0.0f), axisLineColor, 1.5f);     // Front left
-            drawList->AddLine(projection(0.0f, 0.0f, 0.0f), projection(0.0f, 1.0f, 0.0f), axisLineColor, 1.5f);     // Front right
-            drawList->AddLine(projection(1.0f, 1.0f, 1.0f), projection(1.0f, 1.0f, 1.0f), axisLineColor, 1.5f);     // Z axis main post (far right)
-
-            // Draw axis-ticks and text labels
-            char labelBuffer[32];
-            
-            // X-axis: Frequency (Hz) -> Goes from 200 to 1000 Hz along the leftside 
-            for(float f = 0.0f; f <= 1.01f; f += 0.25f)
-            {
-                float frequencyHz = 200.0f + f * 800.0f;
-                snprintf(labelBuffer, sizeof(labelBuffer), "%.0f", frequencyHz);
-                ImVec2 tickPosition = projection(f, 0.0f, 0.0f);
-
-                // Draw a small tick line out from the box
-                drawList->AddLine(tickPosition, ImVec2(tickPosition.x - 5, tickPosition.y + 2), axisLineColor, 1.0f);
-                drawList->AddText(ImVec2(tickPosition.x - 28, tickPosition.y + 4), textLabelColor, labelBuffer);
-            }
-
-            // Axis name Frequency
-            ImVec2 frequencyLabelPosition = projection(0.5f, -0.08f, 0.0f);
-            drawList->AddText(frequencyLabelPosition, textLabelColor, "frequency (Hz)");
-
-            // Y-axis: Time (ms) -> Goes from 0.0 to 20.0 ms along the right side
-            for(float t = 0.0f; t <= 1.01f; t += 0.25f)
-            {
-                float timeMs = t * 20.0f;
-                snprintf(labelBuffer, sizeof(labelBuffer), "%.1f", timeMs);
-                ImVec2 tickPosition = projection(0.0f, t, 0.0f);
-                drawList->AddLine(tickPosition, ImVec2(tickPosition.x + 5, tickPosition.y + 2), axisLineColor, 1.0f);
-                drawList->AddText(ImVec2(tickPosition.x + 8, tickPosition.y + 2), textLabelColor, labelBuffer);
-            }
-
-            // Axis name Time  
-            ImVec2 timeLabelPosition = projection(-0.08f, 0.5f, 0.0f);
-            drawList->AddText(timeLabelPosition, textLabelColor, "time (ms)");
-
-            // Z-axis: Amplitude -> goes from -1.00 to 1.00 vertically at the farthest corner
-            for(float z = 0.0f; z <= 1.01f; z += 0.25f)
-            {
-                float amplitudeValue = -1.0f + z * 2.0f;
-                snprintf(labelBuffer, sizeof(labelBuffer), "%.2f", amplitudeValue);
-                ImVec2 tickPosition = projection(1.0f, 1.0f, z);
-                drawList->AddLine(tickPosition, ImVec2(tickPosition.x + 6, tickPosition.y), axisLineColor, 1.0f);
-                drawList->AddText(ImVec2(tickPosition.x + 10, tickPosition.y - 6), textLabelColor, labelBuffer);
-            } 
-
-            // Axis name Amplitude
-            ImVec2 amplitudeLabelPosition = projection(1.0f, 1.0f, 1.08f);
-            drawList->AddText(ImVec2(amplitudeLabelPosition.x + 15, amplitudeLabelPosition.y - 15), textLabelColor, "Amplitude");
-            */
-
-            /*
-            // Draw text with its right edge at the anchor point (used for labels on the left side and at the right border)
-            auto addTextRightAligned = [&](ImVec2 _anchor, const char* _text)
-            {
-                ImVec2 textSize = ImGui::CalcTextSize(_text);
-                drawList->AddText(ImVec2(_anchor.x - textSize.x, _anchor.y), axisColor, _text);
-            };
-
-            addTextRightAligned(projection(-0.08f, 0, 0), "Frequency (MHz)");          // Beyond the left corner
-            drawList->AddText(projection(1, 1.18f, 0), axisColor, "Time (History)");    // Beyond the right corner
-            drawList->AddText(projection(1, 0, 1.08f), axisColor, "Magnitude (dB)");    // Above the back corner
-            */
-
             // Draw the static axes in the back corner (fx = 1, ty = 0): Time (right), Frequency (left) and Magnitude (up)
             ImU32 axisColor = IM_COL32(180, 180, 190, 100);                             // Weak alfa/opacity in order to let the Aurora pop up
             drawList->AddLine(projection(1, 0, 0), projection(1, 1, 0), axisColor);     // Time axis (back-right edge)
@@ -933,6 +643,7 @@ int main()
             // The signals data / ridge lines (waterfall matrix in 3D)
             // Render layer 1: Ridge lines drawn back (oldest) to front (newest). Each segment is first filled with the background color so it hides the ridges behind it.
             // (The static topographic bottom)
+            /*
             ImU32 fillColor = IM_COL32(25, 25, 30, 200);
             const int rowStep = 4;                  // Draw every 4th history row (25 ridge lines)
             const int binStep = 8;                  // Draw every 8th frequency bin (256 points per ridge line)
@@ -979,6 +690,7 @@ int main()
             // --------------------------------------
             for(const auto& particle : auroraCloud)
             {
+                / *
                 // Project the particles 3D position (Time, Frequency, Effect) to the screen
                 ImVec2 screenPosition = projection(particle.frequencyNormalised, particle.timeNormalised, particle.magnitudeNormalised);
                 // Convert the particle colors to the ImGui-colorformat (RGBA)
@@ -989,7 +701,182 @@ int main()
                 // Optional: Add a soft glowing "Aurora line" straight down towards the floor for deepth effect
                 ImVec2 groundPosition = projection(particle.frequencyNormalised, particle.timeNormalised, 0.0f);
                 drawList->AddLine(screenPosition, groundPosition, IM_COL32(static_cast<int>(particle.r * 255), static_cast<int>(particle.g * 255), static_cast<int>(particle.b * 255), static_cast<int>(particle.a * 35)), 1.0f);
+                * /
+
+                // A PATH/ARC on the floor: Calculate a moving sinus wave on the floor (Z = 0)
+                // This causes the base of the northern lights (Aurora) to meander organically forward along the time axis! 
+                float waveOffset = std::sin(particle.phaseOffset + globalPhaseTracker) * 0.05f;
+                float distortedFrequencyXaxis = std::clamp(particle.frequencyNormalised + waveOffset, 0.0f, 1.0f);
+
+                // Find the starting point (floor) and the peakpoint (effect) for the lightbeam
+                ImVec2 groundPosition = projection(distortedFrequencyXaxis, particle.timeNormalised, 0.0f);
+                ImVec2 peakPosition = projection(distortedFrequencyXaxis, particle.timeNormalised, particle.magnitudeNormalised);
+
+                // GAUSSION BLUR "NOISE" veil effect: 
+                // By drawing several overlapping, semi-transparent lines of varying thickness,
+                // we create a soft, wispy, misty veil on the graphics card—completely lag-free!
+                bool isJammer = particle.r > 0.5f;
+                ImU32 lowAlphaColor = isJammer ? 
+                    IM_COL32(255, 50, 150, static_cast<int>(particle.a * 35)) :  // Jammer fog 
+                    IM_COL32(50, 230, 100, static_cast<int>(particle.a * 25));   // Ideal fog 
+                ImU32 coreColor = isJammer ?
+                    IM_COL32(255, 50, 150, static_cast<int>(particle.a * 220)) : // Jammer core
+                    IM_COL32(50, 230, 100, static_cast<int>(particle.a * 180));  // Ideal core
+
+                // Draw the broad, smooking/swirling field fog/mist (Gaussion Blur simulation) 
+                drawList->AddLine(groundPosition, peakPosition, lowAlphaColor, 6.0f);
+
+                // MOTION BLUR IN UPWARD DIRECTION:
+                // Draw a sharp core (light beam) that shoots upwards along the Z-axis.
+                drawList->AddLine(groundPosition, peakPosition, coreColor, 1.5f);
+
+                // Draw the particle like a glowing "quantum" point at the top of the light beam
+                drawList->AddCircleFilled(peakPosition, 2.5f, coreColor, 4);
             }
+            */
+
+            // added 2016 11 16
+            const float time = static_cast<float>(ImGui::GetTime());   // only for flicker
+
+            auto normalizeDb = [&](float _dB)
+            {
+                return std::clamp((_dB - magnitudeMinDb) / (magnitudeMaxDb - magnitudeMinDb), 0.0f, 1.0f);
+            };
+
+            /*const AuroraColor nitrogenViolet = {0.55f, 0.25f, 0.95f};   // N2+ 427.8 nm: lower fringe
+            const AuroraColor nitrogenPink   = {1.00f, 0.25f, 0.60f};   // N2 pink lower border in storms
+            const AuroraColor oxygenGreen    = {0.25f, 1.00f, 0.45f};   // O 557.7 nm: body
+            const AuroraColor oxygenRed      = {1.00f, 0.20f, 0.25f};   // O 630.0 nm: top
+            const float curtainBaseHeight = 0.42f;
+
+            // One particle = a soft vertical strip facing the camera; many overlapping strips form the curtain
+            auto drawParticle = [&](const AuroraParticle& _p)
+            {
+                const int levels = 5;
+                float h = _p.height;
+                float z[levels]       = { curtainBaseHeight - 0.03f, curtainBaseHeight - 0.01f, curtainBaseHeight,
+                                        curtainBaseHeight + 0.5f * h, curtainBaseHeight + h };
+                AuroraColor c[levels] = { nitrogenViolet, mixColor(nitrogenViolet, nitrogenPink, _p.event), oxygenGreen,
+                                        oxygenGreen, mixColor(oxygenGreen, oxygenRed, 0.4f + 0.6f * _p.event) };
+                float a[levels]       = { 0.0f, 0.5f, 1.0f, 0.45f, 0.0f };
+
+                float flicker   = 0.8f + 0.2f * std::sin(time * 7.0f + _p.seed);
+                float ageFade   = 0.3f + 0.7f * _p.ty;
+                float intensity = 0.12f * (0.35f + 0.65f * _p.event) * flicker * ageFade;   // 0.22f low: many particles overlap
+                float halfWidth = 3.0f + 3.0f * _p.event;                                   // pixels
+
+                for (int k = 0; k < levels - 1; ++k)
+                {
+                    ImVec2 bottom = projection(_p.fx, _p.ty, z[k]);
+                    ImVec2 top    = projection(_p.fx, _p.ty, z[k + 1]);
+                    ImU32 colorBottom = toImU32(c[k],     a[k]     * intensity);
+                    ImU32 colorTop    = toImU32(c[k + 1], a[k + 1] * intensity);
+                    addGradientQuad(drawList,
+                        ImVec2(bottom.x - halfWidth, bottom.y), ImVec2(bottom.x + halfWidth, bottom.y),
+                        ImVec2(top.x + halfWidth, top.y),       ImVec2(top.x - halfWidth, top.y),
+                        colorBottom, colorBottom, colorTop, colorTop);
+                }
+            };*/
+            const AuroraColor nitrogenViolet = {0.15f, 0.02f, 0.45f};   // Djup violett bas (lågt rött/grönt)
+            const AuroraColor nitrogenPink   = {0.95f, 0.00f, 0.45f};   // Ren magenta utan grönt läckage
+            const AuroraColor oxygenGreen    = {0.02f, 0.85f, 0.15f};   // Mättat norrskensgrönt
+            const AuroraColor oxygenRed      = {0.90f, 0.00f, 0.10f};   // Djupt röd topp utan grönt
+            const float curtainBaseHeight = 0.42f;
+
+            auto drawParticle = [&](const AuroraParticle& _p)
+            {
+                const int levels = 5;
+                float h = _p.height;
+                float z[levels] = { curtainBaseHeight - 0.03f, curtainBaseHeight - 0.01f, curtainBaseHeight,
+                                    curtainBaseHeight + 0.5f * h, curtainBaseHeight + h };
+
+                // Blanda bort det gröna mot rött/magenta på mellannivåerna när _p.event ökar
+                AuroraColor midColor  = mixColor(oxygenGreen, nitrogenPink, _p.event);
+                AuroraColor highColor = mixColor(oxygenGreen, oxygenRed,    _p.event);
+
+                AuroraColor c[levels] = { nitrogenViolet,
+                                        mixColor(nitrogenViolet, nitrogenPink, _p.event),
+                                        midColor,
+                                        highColor,
+                                        mixColor(highColor, oxygenRed, 0.5f + 0.5f * _p.event) };
+
+                float a[levels] = { 0.0f, 0.5f, 1.0f, 0.45f, 0.0f };
+
+                float flicker   = 0.8f + 0.2f * std::sin(time * 7.0f + _p.seed);
+                float ageFade   = 0.3f + 0.7f * _p.ty;
+                float intensity = 0.05f * (0.4f + 0.6f * _p.event) * flicker * ageFade; // Sänkt basintensitet motverkar vitt
+                float halfWidth = 3.0f + 3.0f * _p.event;
+
+                for (int k = 0; k < levels - 1; ++k)
+                {
+                    ImVec2 bottom = projection(_p.fx, _p.ty, z[k]);
+                    ImVec2 top    = projection(_p.fx, _p.ty, z[k + 1]);
+                    ImU32 colorBottom = toImU32(c[k],     a[k]     * intensity);
+                    ImU32 colorTop    = toImU32(c[k + 1], a[k + 1] * intensity);
+                    addGradientQuad(drawList,
+                        ImVec2(bottom.x - halfWidth, bottom.y), ImVec2(bottom.x + halfWidth, bottom.y),
+                        ImVec2(top.x + halfWidth, top.y),       ImVec2(top.x - halfWidth, top.y),
+                        colorBottom, colorBottom, colorTop, colorTop);
+                }
+            };
+
+            // Ridges, back to front
+            ImU32 fillColor = IM_COL32(25, 25, 30, 200);
+            const int rowStep = 4;
+            const int binStep = 8;
+            bool newestInFront = sinYaw > 0.0f;
+            int rowCount = (waterfallRows - 1) / rowStep + 1;
+
+            auto rowToTy = [&](int _i)
+            {
+                int row = waterfallRows - 1 - (newestInFront ? _i : rowCount - 1 - _i) * rowStep;
+                return 1.0f - static_cast<float>(row) / (waterfallRows - 1);
+            };
+
+            // Sort the particles into "gaps" between ridges, so closer ridges hide the particles behind them
+            std::vector<float> ridgeTy(rowCount);
+            for (int i = 0; i < rowCount; ++i) ridgeTy[i] = rowToTy(i);
+
+            std::vector<std::vector<const AuroraParticle*>> buckets(rowCount + 1);
+            for (const auto& particle : auroraCloud)
+            {
+                int b = 0;   // b = how many ridges are farther away than this particle
+                while (b < rowCount && (newestInFront ? ridgeTy[b] <= particle.ty : ridgeTy[b] >= particle.ty)) ++b;
+                buckets[b].push_back(&particle);
+            }
+
+            auto drawBucket = [&](int _b)
+            {
+                if (buckets[_b].empty()) return;
+                drawList->AddCallback(blendAdditive);
+                for (const AuroraParticle* particle : buckets[_b]) drawParticle(*particle);
+                drawList->AddCallback(ImGui::GetPlatformIO().DrawCallback_ResetRenderState);
+            };
+
+            for (int i = 0; i < rowCount; ++i)
+            {
+                drawBucket(i);   // particles farther away than ridge i
+
+                int row = waterfallRows - 1 - (newestInFront ? i : rowCount - 1 - i) * rowStep;
+                const float* spectrumRow = &waterfallPlotMatrix[row * fastFourierTransformSize];
+                float ty = 1.0f - static_cast<float>(row) / (waterfallRows - 1);
+
+                for (int n = 0; n + binStep < fastFourierTransformSize; n += binStep)
+                {
+                    float fx0 = static_cast<float>(n) / (fastFourierTransformSize - 1);
+                    float fx1 = static_cast<float>(n + binStep) / (fastFourierTransformSize - 1);
+                    float mz0 = normalizeDb(spectrumRow[n]);
+                    float mz1 = normalizeDb(spectrumRow[n + binStep]);
+
+                    ImVec2 top0 = projection(fx0, ty, mz0);
+                    ImVec2 top1 = projection(fx1, ty, mz1);
+                    drawList->AddQuadFilled(top0, top1, projection(fx1, ty, 0), projection(fx0, ty, 0), fillColor);
+                    //drawList->AddLine(top0, top1, ImGui::GetColorU32(ImPlot::SampleColormap(0.4f * (mz0 + mz1))), 1.0f);
+                    drawList->AddLine(top0, top1, ImGui::GetColorU32(ImPlot::SampleColormap(0.3f * (mz0 + mz1))), 1.0f);
+                }
+            }
+            drawBucket(rowCount);   // particles closest to the viewer
+            // end added 2016 11 16
 
             // Frequency tick labels along the front-right edge, -0.50 (left) → +0.50 (right)
             /*char tickLabel[16];
@@ -1070,7 +957,7 @@ int main()
         int displayHeight;
         glfwGetFramebufferSize(window, &displayWidth, &displayHeight);
         glViewport(0, 0, displayWidth, displayHeight);
-        glClearColor(0.08f, 0.08f, 0.1f, 1.0f); // Dark space grey background
+        glClearColor(0.06f, 0.06f, 0.08f, 1.0f); // Dark space grey background
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         glfwSwapBuffers(window);
