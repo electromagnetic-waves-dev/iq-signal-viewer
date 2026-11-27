@@ -2,6 +2,7 @@ body
 {
     /*font-family: Lato, sans-serif;*/
     font-family: Lato;
+    font-size: 1.5rem;
     background-color: #080808;
     color: #b4b4be;
     margin: 0;
@@ -16,6 +17,12 @@ div, h1, h2, p
     display: block; 
 }
 
+.gridCellTitle
+{ 
+    padding: 0.4rem;
+    margin: -1rem;
+}
+
 .appContainer
 {
     display: flex; /* Use flexbox for layout */
@@ -26,12 +33,22 @@ div, h1, h2, p
 
 .controlPanel
 {
-    width: 300px;
+    width: 360px;
     background-color: #111115;
     border-right: 2px rgba(180, 180, 190, 10%);
     padding: 20px;
+    margin: 6px;
     display: flex;
     flex-direction: column;
+}
+
+.menuSection
+{
+    display: flex;
+    flex-direction: column;
+    height: 140px;
+    padding-top: 10px;
+    margin: 5px;
 }
 
 .dashboardGridContainer
@@ -40,13 +57,14 @@ div, h1, h2, p
     display: flex;
     flex-wrap: wrap; /* Allow wrapping of dashboard items 2x2 */
     padding: 10px;
+    margin: 5px;
 }
 
 .gridCell
 {
-    width: 48%; /* Take up half the width of the container that gives 2 columns */
-    height: 48%; /* Take up half the height of the container that gives 2 rows */
-    margin: 1%;
+    width: 46%; /* Take up half the width of the container that gives 2 columns */
+    height: 46%; /* Take up half the height of the container that gives 2 rows */
+    margin: 2%;
     background-color: #19191e;
     border: 1px rgba(180, 180, 190, 5%);
     border-radius: 4px;
@@ -56,11 +74,17 @@ div, h1, h2, p
 
 button
 {
-    background-color: #25252e;
-    border: 1px #2cf366;
-    color: #2cf366;
+    background-color: #1414de;
+    width: 220px;
+    height: 60px;
+    text-align: center;
+    border: 1px #ffffff;
+    color: #ffffff;
     padding: 8px;
     margin-top: 10px;
+    margin-left: 5px;
+    margin-right: 5px;
+    margin-bottom: 10px;
     cursor: pointer;
     border-radius: 4px;
     /*transition: background-color 0.2s ease, color 0.2s ease;*/
@@ -69,6 +93,6 @@ button
 
 button:hover
 {
-    background-color: #2cf366;
-    color: #08080a; 
+    background-color: #12e7ff;
+    color: #000000; 
 }

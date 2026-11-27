@@ -7,7 +7,7 @@
         <div id="appContainer" class="appContainer">
             <!-- Left: Controlpanel -->
             <div id="controlPanel" class="controlPanel">
-                <h1> AURORA Digital Signal Processing DSP</h1>
+                <h1> Digital Signal Processing DSP </h1>
                 <div class="statusIndicator ready">
                     SYSTEM ACTIVE
                 </div>
@@ -27,16 +27,16 @@
             <!-- Right: 2x2 CAD like Dashboard-->
             <div id="dashboardGridContainer" class="dashboardGridContainer">
                 <div class="gridCell" id="viewFront">
-                    <h2>FRONT VIEW - TIME</h2>
+                    <h2 class="gridCellTitle">FRONT VIEW - TIME</h2>
                 </div>
                 <div class="gridCell" id="viewLeft">
-                    <h2>LEFT VIEW - SPECTRUM</h2>
+                    <h2 class="gridCellTitle">LEFT VIEW - SPECTRUM</h2>
                 </div>
                 <div class="gridCell" id="viewTop">
-                    <h2>TOP VIEW - WATERFALL</h2>
+                    <h2 class="gridCellTitle">TOP VIEW - WATERFALL</h2>
                 </div>
                 <div class="gridCell" id="view3D">
-                    <h2>3D ISOMETRIC VIEW - AURORA</h2>
+                    <h2 class="gridCellTitle">3D ISOMETRIC VIEW - I/Q Helix</h2>
                 </div>
             </div>
         </div>

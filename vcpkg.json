@@ -1,0 +1,20 @@
+{
+    "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+    "name": "onboarding-project",
+    "version": "0.1.0",
+    "description": "Digital Signal Processing CAD-like 3D viewer: I/Q helix, spectrum",
+    "builtin-baseline": "469a0504e4a6ebf6173d1c0f51a7fa34c382fd43",
+    "dependencies": [
+        "fftw3",
+        "glfw3",
+        {
+            "name": "imgui",
+            "features": [ "glfw-binding", "opengl3-binding" ]
+        },
+        "implot",
+        {
+            "name": "rmlui",
+            "features": [ "freetype" ]
+        }
+    ] 
+}

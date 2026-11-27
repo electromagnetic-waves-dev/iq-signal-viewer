@@ -20,9 +20,9 @@ find_package(implot CONFIG REQUIRED)    # vcpkg install implot
 find_package(OpenGL REQUIRED)
 find_package(RmlUi CONFIG REQUIRED)     # vcpkg install rmlui 
 
-add_executable(onboardingProject onboardingProject.cpp library/rmlui/RmlUi_Platform_GLFW.cpp library/rmlui/RmlUi_Renderer_GL3.cpp)
+add_executable(onboardingProject onboardingProject.cpp source/signalProcessor.cpp source/guiEngine.cpp source/iqHelixView.cpp source/auroraRenderer.cpp library/rmlui/RmlUi_Platform_GLFW.cpp library/rmlui/RmlUi_Renderer_GL3.cpp)
 
-target_include_directories(onboardingProject PRIVATE library/rmlui)
+target_include_directories(onboardingProject PRIVATE include library/rmlui)
 
 target_link_libraries(onboardingProject PRIVATE
     FFTW3::fftw3
