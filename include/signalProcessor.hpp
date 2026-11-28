@@ -41,7 +41,7 @@ public:
 
     // Main function that runs one block per frame (60 FPS)
     // One block per frame: read (or simulate) I/Q --> window --> FFT --> dB + FFT shift --> roll waterfall
-    void processNextBlock(const std::string& _iqFilePath = "data/live.iq");
+    void processNextBlock(bool _useSimulation, const std::string& _iqFilePath = "data/live.iq");
 
     // Getters: gives/provides the GUI with direct read access to pre-calculated buffers (no copying)
     // Read-only access for the GUI / Aurora
@@ -93,10 +93,4 @@ private:
     std::vector<float> guiFrequencyMagnitude; // in dB
     // Matrix for the Top view (Waterfall plot / I/Q constellation / Spectrogram Matrix) - Preallocate memory with silent noise (-100 dB) for the first frame to avoid visual artifacts in the GUI
     std::vector<float> waterfallPlotMatrix; 
-
-    // Condition for anomaly detection (Envelope detector)
-    /*float envelopeBaselineDb = 0.0f;
-    bool envelopeBaselineReady = false;
-    float noiseFloorDb = -100.0f;
-    float eventLevel = 0.0f;*/
 };

@@ -11,7 +11,8 @@ void drawIqHelix(ImDrawList* _drawList,
                  const std::vector<float>& _timeAxis,
                  int _sampleCount)
 {
-    const int count = std::clamp(_sampleCount, 2, static_cast<int>(_timeAxis.size()));
+    //const int count = std::clamp(_sampleCount, 2, static_cast<int>(_timeAxis.size()));
+    const int count = helixSampleCount(_sampleCount, static_cast<int>(_timeAxis.size()));
 
     // Auto-scale: the largest |I| or |Q| of the shown samples reaches the edge of the box (+10 % margin)
     float peak = 1e-6;      // never divide by 0 
@@ -85,4 +86,9 @@ void drawIqHelix(ImDrawList* _drawList,
     _drawList->AddText(_projection(0.0f, 1.0f, 0.5f), axisColor, label);
     snprintf(label, sizeof(label), "-%.2f I", boxLimit);
     _drawList->AddText(_projection(0.0f, 0.0f, 0.5f), axisColor, label);
+}
+
+int helixSampleCount(int _requested, int _available)
+{
+    return std::clamp(_requested, 2, _available);
 }

@@ -33,6 +33,9 @@ public:
 
     bool shouldClose() const;
 
+    // true = "Simulte noise" button is active, false = "Folder: data/live.iq"
+    bool isSimulationActive() const;
+
     // Poll events, RmlUi layout + render, start a new ImGui/ImPlot frame
     void beginFrame();
 

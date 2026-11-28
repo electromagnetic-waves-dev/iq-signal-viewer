@@ -18,3 +18,9 @@ void drawIqHelix(ImDrawList* _drawList,
                  const std::complex<double>* _samples,
                  const std::vector<float>& _timeAxis,
                  int _sampleCount);
+
+/**
+ * @brief Number of samples the helix actually draws: clamped to [2, available].
+ * 
+ */
+int helixSampleCount(int _requested, int _available);

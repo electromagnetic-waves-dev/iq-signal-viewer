@@ -21,12 +21,13 @@
 struct SourceListener : Rml::EventListener 
 {
     Rml::ElementDocument* rmlDocument;
+    bool useSimulation = false;       // flag that picks noise vs. /data/live.iq. false = /data/live.iq (matches class="active" in index.rml)
     void ProcessEvent(Rml::Event& _event) override
     {
         bool simulate = _event.GetCurrentElement()->GetId() == "buttonSimulation";
         rmlDocument->GetElementById("buttonSimulation") ->SetClass("active", simulate);
         rmlDocument->GetElementById("buttonFile")       ->SetClass("active", !simulate);
-        //bool useSimulation = false;       // your own flag that picks noise vs. /data/live.iq
+        useSimulation = simulate;   // Store the choice; main() reads it via GuiEngine::isSimulationActive()
     }
 };
 
@@ -66,9 +67,7 @@ bool GuiEngine::initialize()
     Rml::String openGLMessage; 
     RmlGL3::Initialize(&openGLMessage);     // Loads the GL functions for RmlUi's renderer
 
-    //SystemInterface_GLFW rmlSystem(window); 
     rmlSystem = std::make_unique<SystemInterface_GLFW>(window);
-    //RenderInterface_GL3 rmlRender;
     rmlRender = std::make_unique<RenderInterface_GL3>();
     Rml::SetSystemInterface(rmlSystem.get());
     Rml::SetRenderInterface(rmlRender.get());
@@ -124,6 +123,12 @@ bool GuiEngine::shouldClose() const
     return glfwWindowShouldClose(window);
 }
 
+bool GuiEngine::isSimulationActive() const 
+{
+    // listener is nullptr until initialize() has run -> default to file mode
+    return listener && listener->useSimulation; 
+}
+
 void GuiEngine::beginFrame()
 {
     glfwPollEvents();       // Poll for and process events (keyboard, mouse, etc.)
@@ -161,8 +166,6 @@ void GuiEngine::endFrame()
     int displayHeight;
     glfwGetFramebufferSize(window, &displayWidth, &displayHeight);
     glViewport(0, 0, displayWidth, displayHeight);
-    //glClearColor(0.06f, 0.06f, 0.08f, 1.0f); // Dark space grey background
-    //glClear(GL_COLOR_BUFFER_BIT);
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     glfwSwapBuffers(window);
 }

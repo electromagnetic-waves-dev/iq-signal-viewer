@@ -16,6 +16,7 @@ SignalProcessor::SignalProcessor(int _fastFourierTransformSize /*= 1024*/,
     sampleRate(_sampleRate),
     frequencyOffset(_frequencyOffset),
     waterfallRows(_waterfallRows)
+
     /*timeDomainRawSignal(std::make_unique<std::complex<double>[]>(_fastFourierTransformSize)),
     windowedSignal(std::make_unique<std::complex<double>[]>(_fastFourierTransformSize)),
     inputBufferFFTW(std::make_unique<fftw_complex[]>(_fastFourierTransformSize)),
@@ -59,11 +60,12 @@ SignalProcessor::~SignalProcessor()
     }
 }
 
-//void SignalProcessor::processNextBlock(const std::string& _iqFilePath = "data/live.iq")
-void SignalProcessor::processNextBlock(const std::string& _iqFilePath)
+void SignalProcessor::processNextBlock(bool _useSimulation, const std::string& _iqFilePath /*= "data/live.iq"*/)
 {
+    // Simulation selected --> don't touch the file att all.
+    // File selected --> read the next block; if the file is missing or corrupted, fall back to simulation so the system never craches 
     // New block of live I/Q data from the file (simulated real-time data acqusition)
-    bool dataLoaded = readNextLiveBlock(_iqFilePath);
+    bool dataLoaded = !_useSimulation && readNextLiveBlock(_iqFilePath);
 
     // Fall back if the file is missing or corruped: run the simulated signal generator so the system never crashes
     if(!dataLoaded)
@@ -181,10 +183,7 @@ void SignalProcessor::computeMagnitudeSpectrum()
         double magnitude = std::sqrt(realPart * realPart + imaginaryPart * imaginaryPart);
 
         // Transform to logarithmic scale (dB view)
-        //frequencyDomainMagnitude[n] = 10.0 * std::log10(magnitude * magnitude);
-
         // Save the result directly in our GUI vector for the LEFT view 
-        //guiFrequencyMagnitude[n] = static_cast<float>(10.0 * std::log10(magnitude * magnitude));
         guiFrequencyMagnitude[n] = static_cast<float>(10.0 * std::log10(magnitude * magnitude + 1e-12)); // 1e-12 protects against log(0)
     }
 }

@@ -40,3 +40,39 @@ target_compile_definitions(onboardingProject PRIVATE ASSET_DIR="${CMAKE_SOURCE_D
 if(APPLE)
     target_compile_definitions(onboardingProject PRIVATE GL_SILENCE_DEPRECATION)
 endif()
+
+# -------- Unit tests --------
+include(FetchContent)
+FetchContent_Declare(googletest 
+    URL 
+    https://github.com/google/googletest/archive/refs/tags/v1.15.2.zip
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(googletest)
+
+# to enable test
+enable_testing()
+
+# defining executable target and its source file
+add_executable(
+    unitTests
+    tests/unit/signalProcessorTest.cpp
+    tests/unit/iqHelixViewTest.cpp
+    source/signalProcessor.cpp
+    source/iqHelixView.cpp
+)
+
+target_include_directories(unitTests PRIVATE include)
+
+# to link the executable with GoogleTest main library
+target_link_libraries(unitTests PRIVATE 
+    FFTW3::fftw3
+    imgui::imgui
+    implot::implot
+    GTest::gtest_main
+)
+
+# to include GoogleTest module
+include(GoogleTest)
+
+# to discover and register all tests in the executable
+gtest_discover_tests(unitTests)

@@ -15,9 +15,6 @@
 #include "iqHelixView.hpp"
 #include "auroraRenderer.hpp"
 
-//#include <random>               // std::mt19937, distributions
-//#include <numeric>              // std::partial_sum
-
 int main() 
 {
     GuiEngine guiEngine;        // 1280x720 + title from the default parameters
@@ -31,8 +28,8 @@ int main()
     // --------------------------------------
     const int fastFourierTransformSize = 1024;  // Size of the FFT
     const double sampleRate = 1e6;              // 1 MHz from PySDR-scenario 
-    const double frequencyOffset = 0.2e6;       // 200 kHz frequency offset (Carrier) 
-    //const double frequencyOffset = 0.02e6;       // 20 kHz frequency offset (Carrier) 
+    //const double frequencyOffset = 0.2e6;       // 200 kHz frequency offset (Carrier) 
+    const double frequencyOffset = 0.02e6;       // 20 kHz frequency offset (Carrier) 
     const int waterfallRows = 100;              // Number of FFT rows kept in history (time evolution)
 
     SignalProcessor signalProcessor(fastFourierTransformSize, sampleRate, frequencyOffset, waterfallRows);
@@ -42,18 +39,7 @@ int main()
     const std::vector<float>& guiTimeInPhase = signalProcessor.getGuiTimeInPhase();
     const std::vector<float>& guiFrequencyMagnitude = signalProcessor.getGuiFrequencyMagnitude();
     const std::vector<float>& waterfallPlotMatrix = signalProcessor.getWaterfallPlotMatrix();
-
-    // Preallocate particle buffer for the Digital Aurora (Keep max 5000 aktive sandparticles)
-    /*std::vector<AuroraParticle> auroraCloud;
-    //const size_t maxParticles = 3000;       // Denser and more focused light beams
-    //float globalPhaseTracker = 0.0f;        // Keeps track of the aurora (Northen Lights) rolling over time 
-    const size_t maxParticles = 8000;       // 8 to 68 per block × 100 blocks of history
-
-    float envelopeBaselineDb = 0.0f;        // "normal" signal power, adapts slowly
-    bool envelopeBaselineReady = false; 
-
-    std::mt19937 rng(1234);
-    std::uniform_real_distribution<float> uniform01(0.0f, 1.0f);*/
+ 
     bool showSpectrum = false;          // off/false = show I/Q helix (default). on/true = show spectrum ridges  
     bool showAurora = false;            // Only used shown while showSpectrum is on/true
     int helixSampleCount = 128;         // Slider, ~25 turns of the 200 kHz carrier 
@@ -70,12 +56,12 @@ int main()
     // --------------------------------------
     // REAL-TIME RENDER LOOP (60 FPS the living loop, the system is alive and running) 
     // --------------------------------------
-    //while(!glfwWindowShouldClose(window))
     while(!guiEngine.shouldClose())
     {
         guiEngine.beginFrame();
 
-        signalProcessor.processNextBlock("data/live.iq");
+        const bool useSimulation = guiEngine.isSimulationActive();
+        signalProcessor.processNextBlock(useSimulation, "data/live.iq");
 
         // --------------------------------------
         // Inject new sand particles in the Aurora cloud (2D-Structure)
@@ -83,7 +69,6 @@ int main()
         const float magnitudeMinDb = -20.0f;
         const float magnitudeMaxDb = 60.0f;
 
-        //if(showAurora)          // Off -> no particle work at all
         const bool auroraActive = showSpectrum && showAurora;
         if(auroraActive)
         {
@@ -99,7 +84,6 @@ int main()
         // --------------------------------------
         // VRA 1: Front view (Time domain view of the raw signal via ImPlot)
         // --------------------------------------
-        //ImGui::Text("FRONT VIEW - TIME DOMAIN (raw signal)");
         if(ImPlot::BeginPlot("##TimeDomain", ImVec2(-1, -1)))   // -1, -1 = fill the cell 
         {
             ImPlot::SetupAxes("Time (us)", "Amplitude (V)");
@@ -129,7 +113,6 @@ int main()
         guiEngine.placeInCell("view3D");      // 3D Aurora draw list
         if(ImGui::BeginChild("##3D Isometric", ImVec2(-1, -1), true))
         {
-            //ImGui::Checkbox("Aurora", &showAurora);       // Toggle at runtime (before the canvas, so the rotate button doesn't steal the click)
             ImGui::Checkbox("Spectrum", &showSpectrum);     // Toggle at runtime. Options raw (before the canvas, so the rotate button doesn't steal the click)
             ImGui::SameLine();
             ImGui::BeginDisabled(!showSpectrum);            // Aurora only makes sense on the spectrum
@@ -223,14 +206,6 @@ int main()
                 }
                 if(auroraActive) auroraRenderer.drawBucket(drawList, projection, rowCount, time);   // particles closest to the viewer
 
-                // Frequency tick labels along the front-right edge, -0.50 (left) → +0.50 (right)
-                /*char tickLabel[16];
-                for(float fx = 0.0f; fx <= 1.0f; fx += 0.25f)
-                {
-                    snprintf(tickLabel, sizeof(tickLabel), "%.2f", frequencyAxis.front() + fx * (frequencyAxis.back() - frequencyAxis.front()));
-                    drawList->AddText(projection(fx, 1.02f, 0), axisColor, tickLabel);
-                }*/
-
                 // Draw frequency ticks along the back-left axis (X-axis)
                 // We add static steps, for example every 25:th % (corresponds into -0.5, -0.25, 0, 0.25, 0.5 MHz)
                 char tickLabel[16];
@@ -304,7 +279,7 @@ int main()
     // --------------------------------------
     // MEMORY MANAGEMENT & CLEANUP 
     // --------------------------------------
-    //fftw_destroy_plan(plan);  // The destructor now does it automatically when `main` returns.
+    // The destructor now does it automatically when `main` returns.
 
     return 0;   // destructor clean up: signalPrecessor first, then guiEngine
 }
