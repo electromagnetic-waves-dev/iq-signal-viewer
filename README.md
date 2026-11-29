@@ -1,5 +1,20 @@
 # Electromagnetic Waves Visualized: DSP CAD-like 3D viewer
 
+![Simulator mode: a clean 20 kHz sine in the time view, one spectral peak just right of DC, a single vertical line in the waterfall, and the I/Q helix winding about two and a half turns over 128 samples](./docs/images/IQ-SimulationWave.png)
+*Simulator ("Simulate noise"): a 20 kHz carrier with light noise. A complex sine is a circle in the I/Q plane, so spread over time it becomes a helix. The blue and orange curves are its CAD shadows I(t) on the floor and Q(t) on the side wall.*
+
+![File playback before the jammer: a dense 200 kHz carrier in the time view, a single spectral peak at +0.2 MHz, and a tightly wound I/Q helix with about five samples per turn](./docs/images/IQ-helix.png)
+*Playback of `data/live.iq` (calm part): a 200 kHz carrier at 1 MHz sample rate. Only 5 samples per turn, so the helix shows up as a polygon. White dots mark the real samples.*
+
+![File playback during the jammer: the time view saturates, a second strong peak appears at -0.3 MHz, the waterfall shows a new vertical band, and the helix scale jumps from 1.33 V to 5.71 V](./docs/images/IQ-helixJammerHits.png)
+*The jammer hits (1.5 s to 3.5 s in the file): a -300 kHz tone with 4x the carrier's amplitude. The second peak sits left of DC, which you can only see with complex I/Q data. The helix auto-scales from ±1.33 V to ±5.71 V.*
+
+![3D spectrum view with Aurora enabled: spectrum ridges over time, with a calm green aurora line along the 200 kHz carrier](./docs/images/IQ-spectrumWithAurora.png)
+*Spectrum + Aurora: each FFT block is one ridge in the 3D view. The Digital Aurora follows the strongest frequencies; when the signal is calm it is a thin green line along the carrier.*
+
+![3D spectrum view with Aurora during the jammer: a bright yellow-white aurora curtain rises along the jammer frequency](./docs/images/IQ-spectrumWithAuroraJammerHits.png)
+*Spectrum + Aurora while the jammer is active: the envelope detector spots the jump in power, and the aurora flares into a bright yellow-white curtain along the jammer frequency.*
+
 A real-time viewer for complex I/Q radio signals. It reads raw I/Q samples (from a file or a built-in
 simulator), runs them through a windowed FFT, and shows the signal in four synchronized views,
 like the projections of a CAD drawing:
