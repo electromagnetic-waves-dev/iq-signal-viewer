@@ -55,7 +55,7 @@ bool GuiEngine::initialize()
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 
-    window = glfwCreateWindow(requestedWidth, requestedHeight, windowTitle, NULL, NULL);
+    window = glfwCreateWindow(requestedWidth, requestedHeight, windowTitle.c_str(), NULL, NULL);
     if(!window)
     {
         return false;       // The destructor calls glfwTerminate()
@@ -179,10 +179,10 @@ void GuiEngine::shutdown()
     bool wasRunning = initialized;
 
     if(initialized)
-    {
-        //fftw_destroy_plan(plan);  // The destructor now does it automatically when `main` returns.
-        
+    {        
         Rml::Shutdown();                    // before ImGui shutdown and glfwTerminate 
+        rmlContext = nullptr;               // Clear/reset pointer
+        rmlDocument = nullptr;              // Clear/reset pointer
         ImGui_ImplOpenGL3_Shutdown();       // Shut down the renderer backend (releases its GPU resources)
         ImGui_ImplGlfw_Shutdown();          // Shut down the platform backend (removes its GLFW callbacks)
         ImPlot::DestroyContext();

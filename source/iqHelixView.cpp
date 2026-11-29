@@ -11,11 +11,15 @@ void drawIqHelix(ImDrawList* _drawList,
                  const std::vector<float>& _timeAxis,
                  int _sampleCount)
 {
-    //const int count = std::clamp(_sampleCount, 2, static_cast<int>(_timeAxis.size()));
+    if(_samples == nullptr || _timeAxis.size() < 2)
+    {
+        return;     // nothing to draw: a helix needs at least 2 samples
+    }
+
     const int count = helixSampleCount(_sampleCount, static_cast<int>(_timeAxis.size()));
 
     // Auto-scale: the largest |I| or |Q| of the shown samples reaches the edge of the box (+10 % margin)
-    float peak = 1e-6;      // never divide by 0 
+    float peak = 1e-6f;      // never divide by 0 
     for(int n = 0; n < count; n++)
     {
         float largest = static_cast<float>(std::max(std::fabs(_samples[n].real()), std::fabs(_samples[n].imag())));
@@ -78,17 +82,17 @@ void drawIqHelix(ImDrawList* _drawList,
     }
 
     // I and Q limits at the ends of their axes 
-    snprintf(label, sizeof(label), "+%.2f Q", boxLimit);
+    snprintf(label, sizeof(label), "Q +%.2f V", boxLimit);
     _drawList->AddText(_projection(0.0f, 0.5f, 1.0f), axisColor, label);
-    snprintf(label, sizeof(label), "-%.2f Q", boxLimit);
+    snprintf(label, sizeof(label), "Q -%.2f V", boxLimit);
     _drawList->AddText(_projection(0.0f, 0.5f, 0.0f), axisColor, label);
-    snprintf(label, sizeof(label), "+%.2f I", boxLimit);
+    snprintf(label, sizeof(label), "I +%.2f", boxLimit);
     _drawList->AddText(_projection(0.0f, 1.0f, 0.5f), axisColor, label);
-    snprintf(label, sizeof(label), "-%.2f I", boxLimit);
+    snprintf(label, sizeof(label), "I -%.2f", boxLimit);
     _drawList->AddText(_projection(0.0f, 0.0f, 0.5f), axisColor, label);
 }
 
 int helixSampleCount(int _requested, int _available)
 {
-    return std::clamp(_requested, 2, _available);
+    return std::clamp(_requested, 2, std::max(2, _available));
 }

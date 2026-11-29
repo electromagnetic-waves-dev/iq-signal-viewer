@@ -42,7 +42,7 @@ int main()
  
     bool showSpectrum = false;          // off/false = show I/Q helix (default). on/true = show spectrum ridges  
     bool showAurora = false;            // Only used shown while showSpectrum is on/true
-    int helixSampleCount = 128;         // Slider, ~25 turns of the 200 kHz carrier 
+    int helixSamplesShown = 128;         // Slider, ~25 turns of the 200 kHz carrier 
     AuroraRenderer auroraRenderer(fastFourierTransformSize, waterfallRows);
     std::normal_distribution<float> gauss(0.0f, 1.0f);
     std::vector<float> spawnCdf(fastFourierTransformSize); // reused every frame (no allocations in the loop) 
@@ -122,7 +122,7 @@ int main()
             {
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(200.0f);
-                ImGui::SliderInt("Samples", &helixSampleCount, 16, fastFourierTransformSize, "%d", ImGuiSliderFlags_Logarithmic);
+                ImGui::SliderInt("Samples", &helixSamplesShown, 16, fastFourierTransformSize, "%d", ImGuiSliderFlags_Logarithmic);
             }
 
             ImDrawList* drawList = ImGui::GetWindowDrawList();
@@ -134,7 +134,7 @@ int main()
             if(ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
             {
                 viewYaw += ImGui::GetIO().MouseDelta.x * 0.01f;
-                viewPitch = std::clamp(viewPitch + ImGui::GetIO().MouseDelta.y * 0.01f, 0.1f, 1.5f); // Never look from below the floor
+                viewPitch = std::clamp(viewPitch + ImGui::GetIO().MouseDelta.y * 0.01f, IsometricProjection::minPitch, IsometricProjection::maxPitch); // Never look from below the floor
             }
 
             if(ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
@@ -149,7 +149,7 @@ int main()
             if(!showSpectrum)
             {
                 // The raw I/Q samples 
-                drawIqHelix(drawList, projection, timeDomainRawSignal, timeAxis, helixSampleCount); 
+                drawIqHelix(drawList, projection, timeDomainRawSignal, timeAxis, helixSamplesShown); 
             }
             else 
             {
