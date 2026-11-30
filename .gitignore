@@ -1,4 +1,7 @@
 .DS_Store
+/.vscode/*
+!/.vscode/tasks.json
+!/.vscode/launch.json
 /build
 /material
 /pythonScript/src
