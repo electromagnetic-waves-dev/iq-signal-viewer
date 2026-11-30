@@ -90,8 +90,9 @@ GoogleTest is downloaded by CMake (`FetchContent`).
    ./build/onboardingProject
    ```
 
-Asset paths (`index.rml`, fonts) are compiled in as absolute paths (`ASSET_DIR`), so the program
-can be started from any directory. Step 1 is optional: without `data/live.iq` the viewer runs on the built-in simulator.
+All asset paths (`index.rml`, fonts and `data/live.iq`) are compiled in as absolute paths (`ASSET_DIR`),
+so the program can be started from any directory. Step 1 is optional: without `data/live.iq` the viewer
+runs on the built-in simulator.
 
 ## Controls
 

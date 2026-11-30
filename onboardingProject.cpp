@@ -15,6 +15,10 @@
 #include "iqHelixView.hpp"
 #include "auroraRenderer.hpp"
 
+#ifndef ASSET_DIR
+#define ASSET_DIR "."           // Fall back to the current working directory
+#endif
+
 int main() 
 {
     GuiEngine guiEngine;        // 1280x720 + title from the default parameters
@@ -61,7 +65,7 @@ int main()
         guiEngine.beginFrame();
 
         const bool useSimulation = guiEngine.isSimulationActive();
-        signalProcessor.processNextBlock(useSimulation, "data/live.iq");
+        signalProcessor.processNextBlock(useSimulation, ASSET_DIR "/data/live.iq");
 
         // --------------------------------------
         // Inject new sand particles in the Aurora cloud (2D-Structure)
