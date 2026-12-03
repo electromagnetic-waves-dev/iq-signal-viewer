@@ -114,9 +114,15 @@ public:
      * One block per frame: read (or simulate) I/Q --> window --> FFT --> dB + FFT shift --> roll waterfall 
      * 
      * @param _useSimulation    true  = generate a simulated carrier (the file is never touched)
-     *                          false = read the next block of interleaved float32 I/Q from _iqFilePath
+     *                          false = read one block of interleaved float32 I/Q from _iqFilePath at the current playback position
      * @param _iqFilePath       Path to the binary I/Q file (default "data/live.iq"). Only used when _useSimulation is false.
      *                          At end of file it rewinds to the start (continuous playback).
+     * @param _elapsedSeconds   Real time in seconds since the last call (e.g. ImGui::GetIO().DeltaTime).
+     *                          Advances the file position by sampleRate × _elapsedSeconds samples, so the file
+     *                          plays back in real time regardless of frame rate (1 MHz at 60 FPS ≈ 16 667 samples per frame;
+     *                          only the first fastFourierTransformSize of them are processed, the rest are skipped).
+     *                          <= 0 (default) = advance exactly one block (used by the unit tests).
+     *                          Ignored when _useSimulation is true.
      * 
      * @throws std::bad_alloc   Only if the per-call temporary read buffer (rawBlock) or the file name copy cannot be allocated.
      *                          File errors do not throw: a missing or unreadable file falls back to the simulated signal,
@@ -128,19 +134,23 @@ public:
      * @code 
      * SignalProcessor processor;   // 1024-point FFT, 1 MHz, 200 kHz carrier, 100 waterfall rows
      * 
-     * // Inside the render loop (once per frame)
+     * // Inside the render loop (once per frame, after ImGui::NewFrame())
      * while(running)
      * {
-     *     processor.processNextBlock(useSimulation, "data/live.iq");
+     *     const double frameSeconds = std::min(ImGui::GetIO().DeltaTime, 0.1f);   // cap: no jump after a window drag
+     *     processor.processNextBlock(useSimulation, ASSET_DIR "/data/live.iq", frameSeconds);
      * 
      *     const std::vector<float>& spectrum  = processor.getGuiFrequencyMagnitude();   // dB, FFT-shifted
      *     const std::vector<float>& waterfall = processor.getWaterfallPlotMatrix();     // rows x FFT size
      *     // ... plot with ImPlot ...
      * }
+     * 
+     * // Unit test: step exactly one block per call (no real time)
+     * processor.processNextBlock(false, path);
      * @endcode
      * 
      */
-    void processNextBlock(bool _useSimulation, const std::string& _iqFilePath = "data/live.iq");
+    void processNextBlock(bool _useSimulation, const std::string& _iqFilePath = "data/live.iq", double _elapsedSeconds = 0.0);
     
     /**
      * @name Getters (read-only access for the GUI)
@@ -164,33 +174,37 @@ public:
 
 private:
     /**
-     * @brief Read the next block of live I/Q samples from a binary file into timeDomainRawSignal
+     * @brief Read one block of live I/Q samples from a binary file into timeDomainRawSignal, at the current playback position
      * 
-     * @details Opens the file the first time, or reopens it when _filename changes, and keeps it open between frames.
-     *          Each call reads fastFourierTransformSize interleaved float32 pairs [I0, Q0, I1, Q1, ...]
-     *          (2 * sizeof(float) bytes per sample, the industry standard for SDR) and stores them as
-     *          std::complex<double>(I, Q). At end of file it rewinds to the start (continuous playback).
+     * @details Opens the file the first time, or reopens it when _filename changes (playback restarts at 0),
+     *          measures its length once and keeps it open between frames.
+     *          Each call seeks to playbackPosition, reads fastFourierTransformSize interleaved float32 pairs
+     *          [I0, Q0, I1, Q1, ...] (2 * sizeof(float) bytes per sample, the industry standard for SDR) and stores
+     *          them as std::complex<double>(I, Q). Then it advances playbackPosition for the next call.
+     *          If the block would run past the end of the file, it loops back to the start (continuous playback).
      * 
-     * @param _filename     Path to the binary I/Q file (e.g. "data/live.iq")
+     * @param _filename         Path to the binary I/Q file (e.g. ASSET_DIR "/data/live.iq")
+     * @param _elapsedSeconds   Real time since the last call. Advances playbackPosition by sampleRate × _elapsedSeconds
+     *                          samples (real-time playback). <= 0 = advance exactly one block (unit tests).
      * 
      * @return true         A block was read into timeDomainRawSignal
-     * @return false        The file could not be opened or is in a failed state. timeDomainRawSignal is unchanged.
+     * @return false        The file could not be opened, is shorter than one block, or a read failed.
+     *                      timeDomainRawSignal is unchanged.
      * 
      * @throws std::bad_alloc   Only if the temporary read buffer (rawBlock) or the file name copy cannot be allocated.
      *                          File errors never throw. They are reported as a return value of false.
-     * @warning A file shorter than one block still returns true. The missing samples are zero.
      * 
      * @par Usage
      * @code
      * // Private helper, called from processNextBlock():
-     * bool dataLoaded = !_useSimulation && readNextLiveBlock(_iqFilePath);
+     * bool dataLoaded = !_useSimulation && readNextLiveBlock(_iqFilePath, _elapsedSeconds);
      * if(!dataLoaded)
      * {
      *     generateSimulatedSignal();   // fall back so the system never crashes
      * }
      * @endcode
      */
-    bool readNextLiveBlock(const std::string& _filename);
+    bool readNextLiveBlock(const std::string& _filename, double _elapsedSeconds);
     
     /// Generate a simulated complex carrier e^(j*2*PI*frequencyOffset*t) plus uniform noise (+-0.1) into timeDomainRawSignal.
     void generateSimulatedSignal();
@@ -218,6 +232,8 @@ private:
     // Live file state for live.iq (these were the static locals in readNextLiveBlock)
     std::ifstream iqFile;
     std::string currentFileName;
+    std::streamoff fileSampleCount = 0;     // Number of I/Q samples in the open file (not bytes, but pairs of floats). Used to rewind at EOF.
+    double playbackPosition = 0.0;          // read position in samples, advanced by real time (sampleRate) and rewound at EOF. 
 
     // Smart pointers for unique ownership of preallocated memorybuffers
     // Preallocated C++ and FFTW3 memorybuffers (no heap fragmentation in the loop)

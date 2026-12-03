@@ -86,4 +86,28 @@ namespace
 
         std::remove(path.c_str());
     }
+
+    TEST(SignalProcessorTest, PlaybackAdvancesByElapsedTime)
+    {
+        const int N = 1024;
+        const double sampleRate = 1000.0;
+        const int fileSamples = 2000;    // 2 seconds of samples
+
+        const std::string path = ::testing::TempDir() + "ramp.iq";
+        {
+            std::ofstream out(path, std::ios::binary);
+            for(int n = 0; n < fileSamples; n++)
+            {
+                float iq[2] = { static_cast<float>(n), 0.0f };  // I = ramp (sample index = n), Q = 0
+                out.write(reinterpret_cast<const char*>(iq), sizeof(iq));
+            }
+        }
+
+        SignalProcessor processor(N, sampleRate, 0.0, 4);
+        processor.processNextBlock(false, path, 0.5);   // reads from 0, then advances 0.5 s * 1000 = 500 samples
+        processor.processNextBlock(false, path, 0.5);   // reads from 500, then advances to 1000
+
+        EXPECT_DOUBLE_EQ(processor.getTimeDomainRawSignal()[0].real(), 500.0);
+        std::remove(path.c_str());
+    }
 }
