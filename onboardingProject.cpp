@@ -65,7 +65,8 @@ int main()
         guiEngine.beginFrame();
 
         const bool useSimulation = guiEngine.isSimulationActive();
-        signalProcessor.processNextBlock(useSimulation, ASSET_DIR "/data/live.iq");
+        const double frameSeconds = std::min(ImGui::GetIO().DeltaTime, 0.1f);       // Limit the time step to 100 ms to avoid jumps when the window is dragged or minimized
+        signalProcessor.processNextBlock(useSimulation, ASSET_DIR "/data/live.iq", frameSeconds);
 
         // --------------------------------------
         // Inject new sand particles in the Aurora cloud (2D-Structure)
