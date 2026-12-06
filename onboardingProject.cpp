@@ -48,8 +48,7 @@ int main()
     bool showAurora = false;            // Only used shown while showSpectrum is on/true
     int helixSamplesShown = 128;         // Slider, ~25 turns of the 200 kHz carrier 
     AuroraRenderer auroraRenderer(fastFourierTransformSize, waterfallRows);
-    std::normal_distribution<float> gauss(0.0f, 1.0f);
-    std::vector<float> spawnCdf(fastFourierTransformSize); // reused every frame (no allocations in the loop) 
+    std::vector<float> ridgeTy;         // Aurora ridge positions, reused every frame (no allocations in the loop)
 
     // 3D view camera angel (radians). Defaults reproduce the true isometric view: yaw 45°, pitch 35.26°
     float defaultViewYawValue = 0.785398f;
@@ -179,7 +178,7 @@ int main()
 
                 if(auroraActive)
                 {
-                    std::vector<float> ridgeTy(rowCount);
+                    ridgeTy.resize(rowCount);   // same size every frame --> allocates only the first time, reused every frame (no allocations in the loop)
                     for (int i = 0; i < rowCount; ++i)
                     {
                         int row = waterfallRows - 1 - (newestInFront ? i : rowCount - 1 - i) * rowStep;
