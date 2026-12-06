@@ -36,7 +36,8 @@ One block of N = 1024 samples per frame (60 FPS, V-Sync):
 read I/Q (live.iq or simulation) --> Hamming window --> FFT (FFTW) --> dB + FFT shift --> roll waterfall
 ```
 
-All buffers and the FFTW plan are preallocated once at startup; the render loop does not allocate.
+All buffers and the FFTW plan are preallocated once at startup; after the first frames, the render loop
+does not allocate (scratch buffers are reused, not recreated every frame).
 
 ## Project structure
 

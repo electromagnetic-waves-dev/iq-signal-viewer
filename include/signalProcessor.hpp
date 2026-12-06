@@ -124,7 +124,7 @@ public:
      *                          <= 0 (default) = advance exactly one block (used by the unit tests).
      *                          Ignored when _useSimulation is true.
      * 
-     * @throws std::bad_alloc   Only if the per-call temporary read buffer (rawBlock) or the file name copy cannot be allocated.
+     * @throws std::bad_alloc   Only if the file name copy cannot be allocated (when the file changes).
      *                          File errors do not throw: a missing or unreadable file falls back to the simulated signal,
      *                          so the render loop never crashes.
      * @pre    The FFTW plan was created successfully in the constructor (plan != nullptr).
@@ -191,7 +191,7 @@ private:
      * @return false        The file could not be opened, is shorter than one block, or a read failed.
      *                      timeDomainRawSignal is unchanged.
      * 
-     * @throws std::bad_alloc   Only if the temporary read buffer (rawBlock) or the file name copy cannot be allocated.
+     * @throws std::bad_alloc   Only if the file name copy cannot be allocated (when the file changes).
      *                          File errors never throw. They are reported as a return value of false.
      * 
      * @par Usage
@@ -232,6 +232,7 @@ private:
     // Live file state for live.iq (these were the static locals in readNextLiveBlock)
     std::ifstream iqFile;
     std::string currentFileName;
+    std::vector<float> rawFileBlock;        // float32 I/Q read buffer (2 * fastFourierTransformSize), reused every frame (no allocations in the loop)
     std::streamoff fileSampleCount = 0;     // Number of I/Q samples in the open file (not bytes, but pairs of floats). Used to rewind at EOF.
     double playbackPosition = 0.0;          // read position in samples, advanced by real time (sampleRate) and rewound at EOF. 
 

@@ -37,6 +37,7 @@ SignalProcessor::SignalProcessor(int _fastFourierTransformSize /*= 1024*/,
     // Create the FFT execution plan once, after the buffers exist
     plan = fftw_plan_dft_1d(fastFourierTransformSize, inputBufferFFTW.get(), outputBufferFFTW.get(), FFTW_FORWARD, FFTW_MEASURE);
 
+    rawFileBlock.resize(_fastFourierTransformSize * 2);                                     // Preallocate memory for raw I/Q per sample
     timeAxis.resize(_fastFourierTransformSize);
     frequencyAxis.resize(_fastFourierTransformSize);
     guiTimeInPhase.resize(_fastFourierTransformSize);
@@ -116,10 +117,8 @@ bool SignalProcessor::readNextLiveBlock(const std::string& _filename, double _el
 
     // We read the I/Q data in blocks of 32-bites (4 bytes) float, which is industry standard for SDR (Software Defined Radio) applications. 
     // Each I/Q sample consists of two 32-bit floats: one for the in-phase (I) component and one for the quadrature (Q) component.
-    // Every sample requires 2 * sizeof(float) -> I and Q sequentially 
-    std::vector<float> rawBlock(fastFourierTransformSize * 2);
     iqFile.seekg(start * bytesPerSample, std::ios::beg);
-    iqFile.read(reinterpret_cast<char*>(rawBlock.data()), fastFourierTransformSize * bytesPerSample);
+    iqFile.read(reinterpret_cast<char*>(rawFileBlock.data()), fastFourierTransformSize * bytesPerSample);
 
     // Check if: End of file reached --> rewind to beginning for continuous playback
     if(iqFile.gcount() < static_cast<std::streamsize>(fastFourierTransformSize * bytesPerSample))
@@ -137,8 +136,8 @@ bool SignalProcessor::readNextLiveBlock(const std::string& _filename, double _el
     // Transfer the raw float pairs straight into the preallocated complex software buffer (I/Q data). The I component is the real part, and the Q component is the imaginary part.
     for(int n = 0; n < fastFourierTransformSize; n++)
     {
-        double inPhaseComponent = static_cast<double>(rawBlock[2 * n]);
-        double quadratureComponent = static_cast<double>(rawBlock[2 * n + 1]);
+        double inPhaseComponent = static_cast<double>(rawFileBlock[2 * n]);
+        double quadratureComponent = static_cast<double>(rawFileBlock[2 * n + 1]);
 
         //Buffer
         timeDomainRawSignal[n] = std::complex<double>(inPhaseComponent, quadratureComponent);
