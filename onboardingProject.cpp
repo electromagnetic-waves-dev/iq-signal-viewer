@@ -14,6 +14,7 @@
 #include "isometricProjection.hpp"
 #include "iqHelixView.hpp"
 #include "auroraRenderer.hpp"
+#include "spectrumRidgeView.hpp"
 
 #ifndef ASSET_DIR
 #define ASSET_DIR "."           // Fall back to the current working directory
@@ -48,7 +49,7 @@ int main()
     bool showAurora = false;            // Only used shown while showSpectrum is on/true
     int helixSamplesShown = 128;         // Slider, ~25 turns of the 200 kHz carrier 
     AuroraRenderer auroraRenderer(fastFourierTransformSize, waterfallRows);
-    std::vector<float> ridgeTy;         // Aurora ridge positions, reused every frame (no allocations in the loop)
+    SpectrumRidgeView spectrumRidgeView(fastFourierTransformSize, waterfallRows);
 
     // 3D view camera angel (radians). Defaults reproduce the true isometric view: yaw 45°, pitch 35.26°
     float defaultViewYawValue = 0.785398f;
@@ -70,11 +71,8 @@ int main()
         // --------------------------------------
         // Inject new sand particles in the Aurora cloud (2D-Structure)
         // --------------------------------------
-        const float magnitudeMinDb = -20.0f;
-        const float magnitudeMaxDb = 60.0f;
-
         const bool auroraActive = showSpectrum && showAurora;
-        if(auroraActive)
+        if(showSpectrum)
         {
             auroraRenderer.update(timeDomainRawSignal, guiFrequencyMagnitude);
         }
@@ -157,118 +155,15 @@ int main()
             }
             else 
             {
-                // Draw the static axes in the back corner (fx = 1, ty = 0): Time (right), Frequency (left) and Magnitude (up)
-                ImU32 axisColor = IM_COL32(180, 180, 190, 100);
-                drawList->AddLine(projection(1, 0, 0), projection(1, 1, 0), axisColor);     // Time axis (back-right edge)
-                drawList->AddLine(projection(1, 0, 0), projection(0, 0, 0), axisColor);     // Frequency axis (back-left edge)
-                drawList->AddLine(projection(1, 0, 0), projection(1, 0, 1), axisColor);     // Magnitude axis (up)
-
-                auto normalizeDb = [&](float _dB)
-                {
-                    return std::clamp((_dB - magnitudeMinDb) / (magnitudeMaxDb - magnitudeMinDb), 0.0f, 1.0f);
-                };
-
-                // Ridges, back to front
-                ImU32 fillColor = IM_COL32(25, 25, 30, 200);
-                const int rowStep = 4;
-                const int binStep = 8;
-                bool newestInFront = projection.sinYaw > 0.0f;
-                int rowCount = (waterfallRows - 1) / rowStep + 1;
-                const float time = static_cast<float>(ImGui::GetTime());   // only for flicker
-
-                if(auroraActive)
-                {
-                    ridgeTy.resize(rowCount);   // same size every frame --> allocates only the first time, reused every frame (no allocations in the loop)
-                    for (int i = 0; i < rowCount; ++i)
-                    {
-                        int row = waterfallRows - 1 - (newestInFront ? i : rowCount - 1 - i) * rowStep;
-                        ridgeTy[i] = 1.0f - static_cast<float>(row) / (waterfallRows - 1);
-                    }
-                    auroraRenderer.sortIntoBuckets(ridgeTy, newestInFront);
-                }
-
-                for (int i = 0; i < rowCount; ++i)
-                {
-                    if(auroraActive) auroraRenderer.drawBucket(drawList, projection, i, time);   // particles farther away than ridge i
-
-                    int row = waterfallRows - 1 - (newestInFront ? i : rowCount - 1 - i) * rowStep;
-                    const float* spectrumRow = &waterfallPlotMatrix[row * fastFourierTransformSize];
-                    float ty = 1.0f - static_cast<float>(row) / (waterfallRows - 1);
-
-                    for (int n = 0; n + binStep < fastFourierTransformSize; n += binStep)
-                    {
-                        float fx0 = static_cast<float>(n) / (fastFourierTransformSize - 1);
-                        float fx1 = static_cast<float>(n + binStep) / (fastFourierTransformSize - 1);
-                        float mz0 = normalizeDb(spectrumRow[n]);
-                        float mz1 = normalizeDb(spectrumRow[n + binStep]);
-
-                        ImVec2 top0 = projection(fx0, ty, mz0);
-                        ImVec2 top1 = projection(fx1, ty, mz1);
-                        drawList->AddQuadFilled(top0, top1, projection(fx1, ty, 0), projection(fx0, ty, 0), fillColor);
-                        drawList->AddLine(top0, top1, ImGui::GetColorU32(ImPlot::SampleColormap(0.3f * (mz0 + mz1))), 1.0f);
-                    }
-                }
-                if(auroraActive) auroraRenderer.drawBucket(drawList, projection, rowCount, time);   // particles closest to the viewer
-
-                // Draw frequency ticks along the back-left axis (X-axis)
-                // We add static steps, for example every 25:th % (corresponds into -0.5, -0.25, 0, 0.25, 0.5 MHz)
-                char tickLabel[16];
-                for(float fx = 0.0f; fx <= 1.0f; fx += 0.25f)
-                {
-                    // Headpoint on the axis itself (at time = 0, bottom Z = 0)
-                    ImVec2 axisPoint = projection(fx, 0.0f, 0.0f);
-
-                    // Create a small tickline that points out in the Y-led (time = -0.02f)
-                    ImVec2 tickEnd = projection(fx, -0.02f, 0.0f);
-
-                    // Draw ticklines in the 3D space
-                    drawList->AddLine(axisPoint, tickEnd, axisColor, 1.5f);
-
-                    // Write a text at the 3D point
-                    char frequencyTickLabel[16];
-                    snprintf(frequencyTickLabel, sizeof(frequencyTickLabel), "%.2f M", frequencyAxis[static_cast<int>(fx * (fastFourierTransformSize - 1))]);
-                    drawList->AddText(ImVec2(tickEnd.x - 20, tickEnd.y), axisColor, frequencyTickLabel);
-                }
-
-                // Draw time ticks along the right edge (Y-axis corresponds to row 0, 25, 50, 75, 100) 
-                for(int row = 0; row < waterfallRows; row += 25)
-                {
-                    float ty = static_cast<float>(row) / (waterfallRows - 1);
-
-                    // Headpoint on the axis itself (at frequency = 1, bottom Z = 0)
-                    ImVec2 axisPoint = projection(1.0f, ty, 0.0f);
-
-                    // Create a small tickline that points out in the X-led (frequency = 1.02f)
-                    ImVec2 tickEnd = projection(1.02f, ty, 0.0f);
-
-                    drawList->AddLine(axisPoint, tickEnd, axisColor, 1.5f);
-
-                    // Write the time tick label at the 3D point (example: "T-0", "T-25", "T-50", "T-75", "T-100" rows back in time)
-                    char timeTickLabel[16];
-                    snprintf(timeTickLabel, sizeof(timeTickLabel), "T-%d", row);
-                    drawList->AddText(ImVec2(tickEnd.x + 5, tickEnd.y - 7), axisColor, timeTickLabel);
-                }
-
-                // Draw magnitude ticks along the top edge (Z-axis corresponds to -20, 0, 20, 40, 60 dB)
-                for(float dbValue = magnitudeMinDb; dbValue <= magnitudeMaxDb; dbValue += 20.0f)
-                {
-                    float mz = (dbValue - magnitudeMinDb) / (magnitudeMaxDb - magnitudeMinDb);  // Normalized magnitude value [0, 1]
-
-                    // Headpoint on the axis itself (at frequency = 1 (fx = 1.0) back, time = 0 (ty = 0) back, Z = mz)
-                    ImVec2 axisPoint = projection(1.0f, 0.0f, mz);
-
-                    // Create a small tickline that points out in the Y-led perpendicul (time = 0.98f (fx = 0.98f))
-                    ImVec2 tickEnd = projection(0.98f, 0.0f, mz);
-
-                    drawList->AddLine(axisPoint, tickEnd, axisColor, 1.5f);
-
-                    // Draw the dB tick label line in the 3D space
-                    char dbTickLabel[16];
-                    snprintf(dbTickLabel, sizeof(dbTickLabel), "%.0f dB", dbValue);
-                    // Position the label at the left of the vertical axis 
-                    ImVec2 textSize = ImGui::CalcTextSize(dbTickLabel);
-                    drawList->AddText(ImVec2(tickEnd.x - textSize.x - 5, tickEnd.y - 7), axisColor, dbTickLabel);
-                }
+                // The spectrum ridges and Aurora particles
+                spectrumRidgeView.draw(
+                    drawList, 
+                    projection, 
+                    waterfallPlotMatrix, 
+                    frequencyAxis, 
+                    auroraActive ? &auroraRenderer : nullptr, 
+                    static_cast<float>(ImGui::GetTime())
+                );   // time is only used for the Aurora flicker
             }
         }
         ImGui::EndChild();  // Close/end the window. The matching EndChild now sits inside the view3D window 

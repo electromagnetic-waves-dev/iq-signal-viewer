@@ -102,8 +102,9 @@ float AuroraRenderer::updateEnvelope(const std::complex<double>* _timeDomainRawS
     }
     float eventDb = blockPowerDb - envelopeBaselineDb;
 
-    // Fast adaptation while calm, very slow during an event (so an event shows up but cannot last forever)
-    float baselineRate = (std::fabs(eventDb) < 3.0f) ? 0.01f : 0.0002f;
+    // Slow adaptation only during an event (power ABOVE the baseline), so an event shows up but cannot last forever.
+    // Power below the baseline (e.g. the jammer just ended) --> adapt fast back to the calm level.
+    float baselineRate = (eventDb < 3.0f) ? 0.01f : 0.0002f;
     envelopeBaselineDb += (blockPowerDb - envelopeBaselineDb) * baselineRate;
 
     return std::clamp(eventDb / 12.0f, 0.0f, 1.0f);   // +12 dB (your jammer) -> 1.0
@@ -195,21 +196,24 @@ void AuroraRenderer::drawParticle(ImDrawList* _drawList, const IsometricProjecti
     float z[levels] = { curtainBaseHeight - 0.03f, curtainBaseHeight - 0.01f, curtainBaseHeight,
                         curtainBaseHeight + 0.5f * h, curtainBaseHeight + h };
 
-    // Blanda bort det gröna mot rött/magenta på mellannivåerna när _p.event ökar
-    AuroraColor midColor  = mixColor(oxygenGreen, nitrogenPink, _p.event);
-    AuroraColor highColor = mixColor(oxygenGreen, oxygenRed,    _p.event);
+    // Remove the green quickly: event 0.5 and above = no green left (additive blending would amplify any rest)
+    const float colorEvent = std::clamp(_p.event * 2.0f, 0.0f, 1.0f);
+
+    AuroraColor midColor  = mixColor(oxygenGreen, nitrogenPink, colorEvent);
+    AuroraColor highColor = mixColor(oxygenGreen, oxygenRed,    colorEvent);
 
     AuroraColor c[levels] = { nitrogenViolet,
-                              mixColor(nitrogenViolet, nitrogenPink, _p.event),
+                              mixColor(nitrogenViolet, nitrogenPink, colorEvent),
                               midColor,
                               highColor,
-                              mixColor(highColor, oxygenRed, 0.5f + 0.5f * _p.event) };
+                              mixColor(highColor, oxygenRed, 0.5f + 0.5f * colorEvent) };
 
     float a[levels] = { 0.0f, 0.5f, 1.0f, 0.45f, 0.0f };
 
     float flicker   = 0.8f + 0.2f * std::sin(_time * 7.0f + _p.seed);
     float ageFade   = 0.3f + 0.7f * _p.ty;
-    float intensity = 0.05f * (0.4f + 0.6f * _p.event) * flicker * ageFade; // Sänkt basintensitet motverkar vitt
+    //float intensity = 0.05f * (0.4f + 0.6f * _p.event) * flicker * ageFade; // avoids saturating to white
+    float intensity = 0.05f * (1.0f - 0.5f * _p.event) * flicker * ageFade;   // more particles during an event --> each one dimmer, avoids saturating to white
     float halfWidth = 3.0f + 3.0f * _p.event;
 
     for (int k = 0; k < levels - 1; ++k)
