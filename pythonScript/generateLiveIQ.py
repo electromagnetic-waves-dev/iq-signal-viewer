@@ -37,8 +37,8 @@ def generateComplexIQDataFile():
     # 4. EXPORT TO INDUSTRIAL BINARY FORMAT (I, Q, I, Q, ...)
     # Convert to 32 bits floats (float32) which is standard for SDR/SigMF
     iqInterleaved = numpy.empty(numberOfSamples * 2, dtype=numpy.float32)
-    iqInterleaved[0::2] = combinedStream.real       # Odd index = I
-    iqInterleaved[1::2] = combinedStream.imag       # Even index = Q
+    iqInterleaved[0::2] = combinedStream.real       # Even index = I
+    iqInterleaved[1::2] = combinedStream.imag       # Odd index = Q
 
     # Create the folder "data" if it does not exist 
     outputDirectory = "../data"
