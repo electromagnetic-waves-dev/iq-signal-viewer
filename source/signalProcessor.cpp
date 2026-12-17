@@ -42,6 +42,9 @@ SignalProcessor::SignalProcessor(int _fastFourierTransformSize /*= 1024*/,
     frequencyAxis.resize(_fastFourierTransformSize);
     guiTimeInPhase.resize(_fastFourierTransformSize);
     guiFrequencyMagnitude.resize(_fastFourierTransformSize);
+    powerSum.resize(_fastFourierTransformSize);
+    powerMax.resize(_fastFourierTransformSize);
+    guiFrequencyPeak.resize(_fastFourierTransformSize); 
     waterfallPlotMatrix.resize(_waterfallRows * _fastFourierTransformSize, -100.0f);        // silent noise (-100 dB) for the first frame
 
     // Calculate the fixed x-axis time and frequency once  
@@ -63,25 +66,48 @@ SignalProcessor::~SignalProcessor()
 
 void SignalProcessor::processNextBlock(bool _useSimulation, const std::string& _iqFilePath /*= "data/live.iq"*/, double _elapsedSeconds /*= 0.0*/)
 {
-    // Simulation selected --> don't touch the file att all.
-    // File selected --> read the next block; if the file is missing or corrupted, fall back to simulation so the system never craches 
-    // New block of live I/Q data from the file (simulated real-time data acqusition)
-    bool dataLoaded = !_useSimulation && readNextLiveBlock(_iqFilePath, _elapsedSeconds);
+    std::fill(powerSum.begin(), powerSum.end(), 0.0);
+    std::fill(powerMax.begin(), powerMax.end(), 0.0);
+    int blockCount = 0;
 
-    // Fall back if the file is missing or corruped: run the simulated signal generator so the system never crashes
-    if(!dataLoaded)
+    if(!_useSimulation && openLiveFile(_iqFilePath))
     {
-        generateSimulatedSignal();
+        // All samples that "arrive" since the last frame, as whole FFT blocks (at least one). 
+        // _elapsedSeconds <= 0 --> advance exactly one block (fastFourierTransformSize samples) for the next frame. (Used by the unit tests to simulate a fixed frame rate.)
+        const double advance = (_elapsedSeconds > 0.0) ? sampleRate * _elapsedSeconds : static_cast<double>(fastFourierTransformSize);
+        const int blocksToRead = std::max(1, static_cast<int>(advance / fastFourierTransformSize));
+        
+        const std::streamoff start = static_cast<std::streamoff>(playbackPosition);
+        for(int b = 0; b < blocksToRead; b++)
+        {
+            if(!readBlockAt(start + static_cast<std::streamoff>(b) * fastFourierTransformSize))
+            {
+                break;
+            }
+            transformAndAccumulate();
+            ++blockCount;
+        }
+
+        playbackPosition = std::fmod(playbackPosition + advance, static_cast<double>(fileSampleCount));
     }
 
-    copyInPhaseToGui();
-    applyWindow();                  // 1
-    fftw_execute(plan);             // 2. Execute lightning-fast FFT (run machine code directly on the CPU) to transform the windowed time-domain signal into the frequency domain. Perform FFT using the precompted plan
-    computeMagnitudeSpectrum();     // 3. 
-    rollWaterfall();                // 4. 
+    // Simulation selected --> don't touch the file att all.
+    // Or File selected --> read the next block; if the file is missing or corrupted, fall back to simulation (one simulation block) so the system never craches 
+    // Fall back if the file is missing or corruped: run the simulated signal generator so the system never crashes
+    if(blockCount == 0)
+    {
+        generateSimulatedSignal();
+        transformAndAccumulate();
+        blockCount = 1;
+    }
+
+    copyInPhaseToGui();             // time view + helix: the LAST (newest) block of this frame
+    finishSpectrum(blockCount);     // average --> guiFrequencyMagnitude, max --> guiFrequencyPeak 
+    rollWaterfall();                // waterfall row = peak, so no short pulse disappears
+    blocksInLastFrame = blockCount;
 }
 
-bool SignalProcessor::readNextLiveBlock(const std::string& _filename, double _elapsedSeconds)
+bool SignalProcessor::openLiveFile(const std::string& _filename)
 {
     constexpr std::streamoff bytesPerSample = 2 * sizeof(float);        // I + Q, float32 each (a sample is 2 * 4 bytes = 8 bytes)
     // If the file is not open or we have switched file --> Open it binary
@@ -101,23 +127,23 @@ bool SignalProcessor::readNextLiveBlock(const std::string& _filename, double _el
         }
     }
 
-    // Missing, unreadable, corrupted, or shorter then one FFT block --> caller falls back to simulation or empty file --> return false (the caller will fall back to simulation)
-    if(!iqFile || fileSampleCount < fastFourierTransformSize)
-    {
-        return false; // File could not be found/opened or is corrupted
-    }
+    return iqFile && fileSampleCount >= fastFourierTransformSize;
+}
 
-    // The block must fit before the end of file, otherwise loop back to the start (continuous playback). The playback position is advanced by the elapsed time since the last frame, and wrapped around the file length.
-    std::streamoff start = static_cast<std::streamoff>(playbackPosition);
-    if(start + fastFourierTransformSize > fileSampleCount)
+bool SignalProcessor::readBlockAt(std::streamoff _start)
+{
+    constexpr std::streamoff bytesPerSample = 2 * sizeof(float);
+
+    // Wrap around the file; a block that would run past the end starts over at 0 (countinuous playback)
+    _start %= fileSampleCount;
+    if(_start + fastFourierTransformSize > fileSampleCount)
     {
-        start = 0;                  // Loop back to the beginning of the file
-        playbackPosition = 0.0;     // Reset the playback position to the beginning of the file
+        _start = 0;                 // Loop back to the beginning of the file
     }
 
     // We read the I/Q data in blocks of 32-bites (4 bytes) float, which is industry standard for SDR (Software Defined Radio) applications. 
     // Each I/Q sample consists of two 32-bit floats: one for the in-phase (I) component and one for the quadrature (Q) component.
-    iqFile.seekg(start * bytesPerSample, std::ios::beg);
+    iqFile.seekg(_start * bytesPerSample, std::ios::beg);
     iqFile.read(reinterpret_cast<char*>(rawFileBlock.data()), fastFourierTransformSize * bytesPerSample);
 
     // Check if: End of file reached --> rewind to beginning for continuous playback
@@ -127,11 +153,6 @@ bool SignalProcessor::readNextLiveBlock(const std::string& _filename, double _el
 
         return false; 
     }
-
-    // Real-time playback: advance by the sample that "arrived" since the last frame, based on the elapsed time and sample rate. This simulates real-time data acquisition.
-    // _elapsedSeconds <= 0 --> advance exactly one block (fastFourierTransformSize samples) for the next frame. (Used by the unit tests to simulate a fixed frame rate.)
-    double advance = (_elapsedSeconds > 0.0) ? sampleRate * _elapsedSeconds : static_cast<double>(fastFourierTransformSize);
-    playbackPosition = std::fmod(playbackPosition + advance, static_cast<double>(fileSampleCount));
 
     // Transfer the raw float pairs straight into the preallocated complex software buffer (I/Q data). The I component is the real part, and the Q component is the imaginary part.
     for(int n = 0; n < fastFourierTransformSize; n++)
@@ -192,23 +213,35 @@ void SignalProcessor::applyWindow()
     }
 }
 
-void SignalProcessor::computeMagnitudeSpectrum()
+void SignalProcessor::transformAndAccumulate()
 {
-    // 3. Calculate the magnitude (dB) and perform a FFT shift (DC in the middle, DC component to the center of the spectrum)
+    applyWindow();              // 1
+    fftw_execute(plan);         // 2
+
+    // 3. Perform a FFT shift (DC in the middle, DC component to the center of the spectrum)
     for(int n = 0; n < fastFourierTransformSize; ++n)
     {
         // Find the correct shifted index: (n + fastFourierTransformSize/2) % fastFourierTransformSize
-        int shiftedIndex = (n + fastFourierTransformSize / 2) % fastFourierTransformSize;
+        const int shiftedIndex = (n + fastFourierTransformSize / 2) % fastFourierTransformSize;         // FFT shift: DC in the center
         
         double realPart = outputBufferFFTW[shiftedIndex][0];
         double imaginaryPart = outputBufferFFTW[shiftedIndex][1];
 
-        // Pythagoras theorem to calculate the magnitude (dB): sqrt(I^2 + Q^2) 
-        double magnitude = std::sqrt(realPart * realPart + imaginaryPart * imaginaryPart);
+        const double power = realPart * realPart + imaginaryPart * imaginaryPart;           // |X|^2, linear 
 
+        powerSum[n] += power;                           // average: add LINEAR power, never dB
+        powerMax[n] = std::max(powerMax[n], power);     // peak hold
+    }
+}
+
+void SignalProcessor::finishSpectrum(int _blockCount)
+{
+    for(int n = 0; n < fastFourierTransformSize; ++n)
+    {
         // Transform to logarithmic scale (dB view)
         // Save the result directly in our GUI vector for the LEFT view 
-        guiFrequencyMagnitude[n] = static_cast<float>(10.0 * std::log10(magnitude * magnitude + 1e-12)); // 1e-12 protects against log(0)
+        guiFrequencyMagnitude[n] = static_cast<float>(10.0 * std::log10(powerSum[n] / _blockCount + 1e-12)); // 1e-12 protects against log(0)
+        guiFrequencyPeak[n] = static_cast<float>(10.0 * std::log10(powerMax[n] + 1e-12));
     }
 }
 
@@ -216,5 +249,5 @@ void SignalProcessor::rollWaterfall()
 {
     // 4. Roll the waterfall matrix one row down (time evolution) and write the newest spectrum into row 0
     std::copy_backward(waterfallPlotMatrix.begin(), waterfallPlotMatrix.end() - fastFourierTransformSize, waterfallPlotMatrix.end());
-    std::copy(guiFrequencyMagnitude.begin(), guiFrequencyMagnitude.end(), waterfallPlotMatrix.begin());
+    std::copy(guiFrequencyPeak.begin(), guiFrequencyPeak.end(), waterfallPlotMatrix.begin());       // Peak, so short pulses stay visible
 }

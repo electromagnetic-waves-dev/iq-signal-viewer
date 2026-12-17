@@ -43,6 +43,7 @@ int main()
     const std::vector<float>& frequencyAxis = signalProcessor.getFrequencyAxis();
     const std::vector<float>& guiTimeInPhase = signalProcessor.getGuiTimeInPhase();
     const std::vector<float>& guiFrequencyMagnitude = signalProcessor.getGuiFrequencyMagnitude();
+    const std::vector<float>& guiFrequencyPeak = signalProcessor.getGuiFrequencyPeak();
     const std::vector<float>& waterfallPlotMatrix = signalProcessor.getWaterfallPlotMatrix();
  
     bool showSpectrum = false;          // off/false = show I/Q helix (default). on/true = show spectrum ridges  
@@ -98,7 +99,11 @@ int main()
         if(ImPlot::BeginPlot("##FrequencyDomain", ImVec2(-1, -1)))
         {
             ImPlot::SetupAxes("Frequency (MHz)", "Effect (dB)");
-            ImPlot::PlotLine("Spectrum", frequencyAxis.data(), guiFrequencyMagnitude.data(), fastFourierTransformSize);
+            //ImPlot::PlotLine("Spectrum", frequencyAxis.data(), guiFrequencyMagnitude.data(), fastFourierTransformSize);
+            ImPlotSpec peakSpectrum;
+            peakSpectrum.LineColor = ImVec4(1.0f, 1.0f, 1.0f, 0.35f);           // faint
+            ImPlot::PlotLine("Peak hold", frequencyAxis.data(), guiFrequencyPeak.data(), fastFourierTransformSize);
+            ImPlot::PlotLine("Average", frequencyAxis.data(), guiFrequencyMagnitude.data(), fastFourierTransformSize);
             ImPlot::EndPlot();
         }
         ImGui::End();
@@ -107,7 +112,11 @@ int main()
         if(ImPlot::BeginPlot("##Waterfall", ImVec2(-1, -1)))
         {
             ImPlot::SetupAxes("Frequency (MHz)", "Time (History)");
-            ImPlot::PlotHeatmap("Waterfall", waterfallPlotMatrix.data(), waterfallRows, fastFourierTransformSize, -100.0f, 20.0f, nullptr);
+            ImPlot::PushColormap(ImPlotColormap_Viridis);   // dark (weak) --> yellow (strong); made for intensity 
+            ImPlot::PlotHeatmap("Waterfall", waterfallPlotMatrix.data(), waterfallRows, fastFourierTransformSize, 
+            -20.0f, 80.0f,                                                                                 // dB range of the real data: noise 10-20, carrier ~55, jammer ~67 
+            nullptr, ImPlotPoint(frequencyAxis.front(), 0.0), ImPlotPoint(frequencyAxis.back(), 1.0));     // x-axis in MHz
+            ImPlot::PopColormap();
             ImPlot::EndPlot();
         }
         ImGui::End();

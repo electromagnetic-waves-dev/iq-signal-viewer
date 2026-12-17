@@ -9,24 +9,29 @@
 #include <fftw3.h> // brew install fftw. Installed package via vcpkg. Include the FFTW library for fast Fourier transforms. 
 
 /**
- * @brief All the math and physics: reads I/Q samples (live.iq or simulated) and turns them into
- *        time-domain, spectrum and waterfall data for the GUI.
+ * @brief Turns I/Q samples (live.iq or simulated) into GUI-ready data: a time view, an averaged
+ *        spectrum, a peak-hold spectrum and a waterfall, played back in real time.
  * 
  * @details
- * Every frame, processNextBlock() runs one block of N = fastFourierTransformSize samples through this pipeline:
- *   1. Acquire   Read N interleaved float32 I/Q pairs from the binary file (rewinds at EOF).
- *                If the file is missing or unreadable, generate a simulated complex carrier
- *                e^(j*2*PI*f*t) at frequencyOffset plus uniform noise (PySDR-scenario).
- *   2. Window    Apply a Hamming window, w[n] = 0.54 - 0.46*cos(2*PI*n/(N-1)), to reduce spectral leakage.
- *   3. FFT       Forward complex FFT with a precomputed FFTW plan (FFTW_MEASURE).
- *   4. Spectrum  Power in dB, 10*log10(|X|^2 + 1e-12), with FFT shift so DC sits in the center bin.
- *   5. Waterfall Roll the history matrix one row down and write the newest spectrum into row 0.
+ * Every frame, processNextBlock() processes all whole blocks of N = fastFourierTransformSize samples
+ * that arrived since the last frame (sampleRate × elapsed time, at least one block):
+ *   1. Acquire   Read consecutive, non-overlapping blocks of N interleaved float32 I/Q pairs from the
+ *                binary file (rewinds at EOF). If the file is missing or unreadable, generate one simulated
+ *                block instead: a complex carrier e^(j*2*PI*f*t) at frequencyOffset plus uniform noise (PySDR scenario).
+ *   2. Window    Hamming window per block, w[n] = 0.54 - 0.46*cos(2*PI*n/(N-1)), to reduce spectral leakage.
+ *   3. FFT       Forward complex FFT per block with a precomputed FFTW plan (FFTW_MEASURE),
+ *                FFT shift so DC (0 Hz) sits in the center bin N/2.
+ *   4. Spectrum  Linear power |X|^2 per bin, averaged over the frame's blocks (Bartlett/Welch, 0 % overlap)
+ *                and max-held for the peak spectrum; both converted once to dB: 10*log10(P + 1e-12).
+ *   5. Waterfall Roll the history matrix one row down and write the peak spectrum into row 0
+ *                (peak, so short pulses between frames stay visible).
+ * The time view (guiTimeInPhase) always shows the last, newest block of the frame.
  * 
- * Axes: timeAxis in microseconds (us), frequencyAxis in MHz from -sampleRate/2 to +sampleRate/2.
+ * Axes: timeAxis in microseconds (us), frequencyAxis in MHz from -sampleRate/2 to +sampleRate/2 - sampleRate/N.
  * dB values are relative (unnormalized), not calibrated dBm.
  * 
- * @note  All buffers and the FFTW plan are preallocated once in the constructor. Getters return
- *        read-only references/pointers (no copying) that stay valid for the object's lifetime.
+ * @note  All buffers and the FFTW plan are preallocated once in the constructor (no allocations in the render loop).
+ *        Getters return read-only references/pointers (no copying) that stay valid for the object's lifetime.
  * @note  Non-copyable: it owns an fftw_plan and an open std::ifstream (a copy would destroy the plan twice).
  * @note  Not thread-safe: call processNextBlock() and the getters from the same (render) thread.
  * 
@@ -34,11 +39,13 @@
  * @code
  * SignalProcessor processor(1024, 1e6, 0.2e6, 100);
  * 
- * processor.processNextBlock(false, "data/live.iq");
+ * // Once per frame: real-time playback, all blocks of the last ~16.7 ms (16 blocks at 1 MHz / 60 FPS)
+ * processor.processNextBlock(false, "data/live.iq", ImGui::GetIO().DeltaTime);
  * 
- * const std::vector<float>& freqMHz  = processor.getFrequencyAxis();
- * const std::vector<float>& powerDb  = processor.getGuiFrequencyMagnitude();
- * const std::vector<float>& waterfall = processor.getWaterfallPlotMatrix();   // 100 rows x 1024 columns
+ * const std::vector<float>& freqMHz   = processor.getFrequencyAxis();
+ * const std::vector<float>& averageDb = processor.getGuiFrequencyMagnitude();   // averaged spectrum
+ * const std::vector<float>& peakDb    = processor.getGuiFrequencyPeak();        // peak hold of this frame
+ * const std::vector<float>& waterfall = processor.getWaterfallPlotMatrix();     // 100 rows x 1024 columns, row 0 = newest peak
  * @endcode
  * 
  * @see processNextBlock()
@@ -110,25 +117,36 @@ public:
     SignalProcessor& operator=(const SignalProcessor&) = delete;
 
     /**
-     * @brief Main function that runs one block per frame (60 FPS)
-     * One block per frame: read (or simulate) I/Q --> window --> FFT --> dB + FFT shift --> roll waterfall 
+     * @brief Process one GUI frame: every whole FFT block that arrived since the last call is
+     *        averaged into the spectrum (Bartlett/Welch, 0 % overlap) and max-held into the peak spectrum.
      * 
-     * @param _useSimulation    true  = generate a simulated carrier (the file is never touched)
-     *                          false = read one block of interleaved float32 I/Q from _iqFilePath at the current playback position
+     * @details Pipeline per frame:
+     *   1. Acquire   File mode: blocksToRead = max(1, floor(sampleRate × _elapsedSeconds / N)) consecutive,
+     *                non-overlapping blocks of N = fastFourierTransformSize samples, starting at the playback position.
+     *                Simulation mode (or a missing/unreadable file): exactly one simulated block.
+     *   2. Per block Hamming window --> FFT --> FFT shift --> add linear power |X|^2 to the sum and the per-bin max.
+     *   3. Spectrum  Average power (sum / blocks) --> guiFrequencyMagnitude (dB),
+     *                max power --> guiFrequencyPeak (dB). Averaging is done on linear power, never on dB.
+     *   4. Time view guiTimeInPhase holds the LAST (newest) block of the frame.
+     *   5. Waterfall Roll one row down and write the PEAK spectrum into row 0, so short pulses stay visible.
+     * 
+     * @param _useSimulation    true  = generate one simulated carrier block (the file is never touched)
+     *                          false = read interleaved float32 I/Q from _iqFilePath at the current playback position
      * @param _iqFilePath       Path to the binary I/Q file (default "data/live.iq"). Only used when _useSimulation is false.
-     *                          At end of file it rewinds to the start (continuous playback).
+     *                          Opening a different file restarts playback at sample 0. At end of file it rewinds (continuous playback).
      * @param _elapsedSeconds   Real time in seconds since the last call (e.g. ImGui::GetIO().DeltaTime).
-     *                          Advances the file position by sampleRate × _elapsedSeconds samples, so the file
-     *                          plays back in real time regardless of frame rate (1 MHz at 60 FPS ≈ 16 667 samples per frame;
-     *                          only the first fastFourierTransformSize of them are processed, the rest are skipped).
-     *                          <= 0 (default) = advance exactly one block (used by the unit tests).
+     *                          Advances the playback position by sampleRate × _elapsedSeconds samples, so the file plays
+     *                          in real time regardless of frame rate. Example: 1 MHz at 60 FPS ≈ 16 667 samples
+     *                          = 16 whole 1024-blocks processed, the remaining 283 samples are skipped.
+     *                          <= 0 (default) = advance and process exactly one block (used by the unit tests).
      *                          Ignored when _useSimulation is true.
      * 
      * @throws std::bad_alloc   Only if the file name copy cannot be allocated (when the file changes).
-     *                          File errors do not throw: a missing or unreadable file falls back to the simulated signal,
+     *                          File errors do not throw: if no block could be read, one simulated block is used instead,
      *                          so the render loop never crashes.
      * @pre    The FFTW plan was created successfully in the constructor (plan != nullptr).
-     * @post   getGuiTimeInPhase(), getGuiFrequencyMagnitude() and getWaterfallPlotMatrix() contain the newest frame.
+     * @post   getGuiTimeInPhase() (newest block), getGuiFrequencyMagnitude() (average), getGuiFrequencyPeak() (max),
+     *         getWaterfallPlotMatrix() (row 0 = peak) and getBlocksInLastFrame() describe this frame.
      * 
      * @par Usage
      * @code 
@@ -140,15 +158,20 @@ public:
      *     const double frameSeconds = std::min(ImGui::GetIO().DeltaTime, 0.1f);   // cap: no jump after a window drag
      *     processor.processNextBlock(useSimulation, ASSET_DIR "/data/live.iq", frameSeconds);
      * 
-     *     const std::vector<float>& spectrum  = processor.getGuiFrequencyMagnitude();   // dB, FFT-shifted
-     *     const std::vector<float>& waterfall = processor.getWaterfallPlotMatrix();     // rows x FFT size
+     *     const std::vector<float>& average = processor.getGuiFrequencyMagnitude();  // dB, FFT-shifted
+     *     const std::vector<float>& peak    = processor.getGuiFrequencyPeak();       // dB, max-hold of this frame
+     *     const std::vector<float>& waterfall = processor.getWaterfallPlotMatrix();  // rows x FFT size
      *     // ... plot with ImPlot ...
      * }
      * 
      * // Unit test: step exactly one block per call (no real time)
      * processor.processNextBlock(false, path);
+     * 
+     * // Unit test: 0.5 s at 1 kHz with N = 64 --> 500 samples --> 7 whole blocks
+     * processor.processNextBlock(false, path, 0.5);
      * @endcode
      * 
+     * @see transformAndAccumulate(), finishSpectrum(), rollWaterfall()
      */
     void processNextBlock(bool _useSimulation, const std::string& _iqFilePath = "data/live.iq", double _elapsedSeconds = 0.0);
     
@@ -170,41 +193,24 @@ public:
     const std::vector<float>& getGuiFrequencyMagnitude() const { return guiFrequencyMagnitude; }
     /// Waterfall history, row-major waterfallRows x fastFourierTransformSize. Row 0 = newest spectrum (dB). Starts at -100 dB.
     const std::vector<float>& getWaterfallPlotMatrix() const { return waterfallPlotMatrix; }
+    /// Peak-hold spectrum of the last frame in relative dB: the max power per bin over all blocks of the frame. 
+    const std::vector<float>& getGuiFrequencyPeak() const { return guiFrequencyPeak; }
+    /// Number of FFT blocks processed in the last processNextBlock() call (1 for simulation and unit-test stepping).
+    int getBlocksInLastFrame() const { return blocksInLastFrame; }
     ///@}
 
 private:
-    /**
-     * @brief Read one block of live I/Q samples from a binary file into timeDomainRawSignal, at the current playback position
-     * 
-     * @details Opens the file the first time, or reopens it when _filename changes (playback restarts at 0),
-     *          measures its length once and keeps it open between frames.
-     *          Each call seeks to playbackPosition, reads fastFourierTransformSize interleaved float32 pairs
-     *          [I0, Q0, I1, Q1, ...] (2 * sizeof(float) bytes per sample, the industry standard for SDR) and stores
-     *          them as std::complex<double>(I, Q). Then it advances playbackPosition for the next call.
-     *          If the block would run past the end of the file, it loops back to the start (continuous playback).
-     * 
-     * @param _filename         Path to the binary I/Q file (e.g. ASSET_DIR "/data/live.iq")
-     * @param _elapsedSeconds   Real time since the last call. Advances playbackPosition by sampleRate × _elapsedSeconds
-     *                          samples (real-time playback). <= 0 = advance exactly one block (unit tests).
-     * 
-     * @return true         A block was read into timeDomainRawSignal
-     * @return false        The file could not be opened, is shorter than one block, or a read failed.
-     *                      timeDomainRawSignal is unchanged.
-     * 
-     * @throws std::bad_alloc   Only if the file name copy cannot be allocated (when the file changes).
-     *                          File errors never throw. They are reported as a return value of false.
-     * 
-     * @par Usage
-     * @code
-     * // Private helper, called from processNextBlock():
-     * bool dataLoaded = !_useSimulation && readNextLiveBlock(_iqFilePath, _elapsedSeconds);
-     * if(!dataLoaded)
-     * {
-     *     generateSimulatedSignal();   // fall back so the system never crashes
-     * }
-     * @endcode
-     */
-    bool readNextLiveBlock(const std::string& _filename, double _elapsedSeconds);
+    /// open the file (or reopen it when _filename changes) and measure its length. false = missing or shorter than one block. Playback position is reset to 0.
+    bool openLiveFile(const std::string& _filename);
+
+    /// Read one block of fastFourierTransformSize samples starting at sample _start (wraps to 0 at the end) into timeDomainRawSignal.
+    bool readBlockAt(std::streamoff _start);
+
+    /// Window + FFT the current timeDomainRawSignal and add its power to powerSum / powerMax (FFT-shifted). Called once per block in processNextBlock().
+    void transformAndAccumulate();
+
+    /// powerSum / _blockCount --> guiFrequencyMagnitude (dB), powerMax --> guiFrequencyPeak (dB). Called once per frame in processNextBlock().
+    void finishSpectrum(int _blockCount);
     
     /// Generate a simulated complex carrier e^(j*2*PI*frequencyOffset*t) plus uniform noise (+-0.1) into timeDomainRawSignal.
     void generateSimulatedSignal();
@@ -214,9 +220,6 @@ private:
 
     /// Apply a Hamming window to timeDomainRawSignal (reduces spectral leakage) and copy the result into the FFTW input buffer.
     void applyWindow();
-
-    /// Convert the FFTW output to power in dB, 10*log10(|X|^2 + 1e-12), with FFT shift (DC in the center) into guiFrequencyMagnitude.
-    void computeMagnitudeSpectrum();
     
     /// Shift the waterfall matrix one row down (oldest row dropped) and write the newest spectrum into row 0.
     void rollWaterfall();
@@ -235,6 +238,9 @@ private:
     std::vector<float> rawFileBlock;        // float32 I/Q read buffer (2 * fastFourierTransformSize), reused every frame (no allocations in the loop)
     std::streamoff fileSampleCount = 0;     // Number of I/Q samples in the open file (not bytes, but pairs of floats). Used to rewind at EOF.
     double playbackPosition = 0.0;          // read position in samples, advanced by real time (sampleRate) and rewound at EOF. 
+    std::vector<double> powerSum;           // linear power per bin, summed over the blocks of one frame (average). Accumulate the power spectrum over all blocks in the frame (FFT-shifted). Cleared at the start of each frame.
+    std::vector<double> powerMax;           // linear power per bin, max over the blocks of one frame (peak-hold). Cleared at the start of each frame.
+    int blocksInLastFrame = 0;              // number of FFT blocks processed in the last processNextBlock() call.  
 
     // Smart pointers for unique ownership of preallocated memorybuffers
     // Preallocated C++ and FFTW3 memorybuffers (no heap fragmentation in the loop)
@@ -255,6 +261,7 @@ private:
     // Preallocate signal vector (floats) for ImPlot can read directly into 60 FPS 
     std::vector<float> guiTimeInPhase;
     std::vector<float> guiFrequencyMagnitude; // in dB
-    // Matrix for the Top view (Waterfall plot / I/Q constellation / Spectrogram Matrix) - Preallocate memory with silent noise (-100 dB) for the first frame to avoid visual artifacts in the GUI
+    std::vector<float> guiFrequencyPeak;      // in dB, peak-hold spectrum in dB (faint line + waterfall): the max power per bin over all blocks of the frame. Cleared at the start of each frame.
+    // Matrix for the Top view (Waterfall plot / I/Q constellation / Spectrogram Matrix) - Preallocate memory with silent noise (-20 dB) for the first frame to avoid visual artifacts in the GUI
     std::vector<float> waterfallPlotMatrix; 
 };
