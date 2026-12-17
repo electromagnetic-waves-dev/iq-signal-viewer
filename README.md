@@ -30,11 +30,24 @@ Built with C++17, FFTW3, GLFW + OpenGL 3.2, RmlUi (layout) and Dear ImGui / ImPl
 
 ## Signal pipeline
 
-One block of N = 1024 samples per frame (60 FPS, V-Sync):
+Every frame (60 FPS, V-Sync), all whole blocks of N = 1024 samples that arrived since the last frame are
+processed. At 1 MHz that is about 16 667 samples per frame, so 16 blocks; the remaining samples are skipped.
+The file therefore plays back in real time, whatever the frame rate.
 
 ```
-read I/Q (live.iq or simulation) --> Hamming window --> FFT (FFTW) --> dB + FFT shift --> roll waterfall
+per block:  read I/Q (live.iq or simulation) --> Hamming window --> FFT (FFTW) --> FFT shift --> |X|^2 (linear power)
+
+per frame:  average power over the blocks --> dB --> spectrum (average)
+            max power over the blocks     --> dB --> spectrum (peak hold) --> roll waterfall (row 0 = newest peak)
+            last block                           --> time view
 ```
+
+- **Average** (Bartlett's method, i.e. Welch with 0 % overlap) smooths the noise floor. It is averaged in linear
+  power and converted to dB once, because averaging dB values would bias the result low.
+- **Peak hold** keeps the strongest value per bin within the frame. The waterfall shows this peak, so a short pulse
+  (~1 ms) that lands between two frames is still visible.
+- If `live.iq` is missing or unreadable, one simulated block (a 200 kHz carrier plus noise) is used instead,
+  so the app never crashes.
 
 All buffers and the FFTW plan are preallocated once at startup; after the first frames, the render loop
 does not allocate (scratch buffers are reused, not recreated every frame).
@@ -50,6 +63,7 @@ onboardingProject/
 │   ├── isometricProjection.hpp  3D (frequency, time, magnitude) --> 2D screen, orbit camera
 │   ├── iqHelixView.hpp          3D helix of the raw I/Q samples
 │   └── auroraRenderer.hpp       Digital Aurora: envelope detector, particles, curtains
+│   ├── spectrumRidgeView.hpp    3D spectrum ridges over time, axes, Aurora drawn between the ridges
 ├── source/                    implementations (.cpp)
 ├── library/rmlui/             RmlUi GLFW platform + GL3 renderer backends
 ├── index.rml, auroraStyle.rcss  RmlUi layout and style (control panel + 4 grid cells)
@@ -129,12 +143,16 @@ cmake --build build --target unitTests
 ctest --test-dir build --output-on-failure
 ```
 
-| Test                                                  | Checks                                              |
-|-------------------------------------------------------|-----------------------------------------------------|
-| `SignalProcessorTest.SimulatedCarrierLandsInExactShiftedBin` | Simulated carrier appears in the correct FFT bin |
-| `SignalProcessor.NegativeToneFromFileLandsLeftOfDc`   | A negative frequency from a file lands left of DC   |
-| `SignalProcessorTest.DcSignalLandsInCenterBin`        | A DC signal lands in the center bin after FFT shift |
-| `IqHelixViewTest.SampleCountIsClampedToValidRange`    | Helix sample count is clamped to [2, buffer size]   |
+The tests use small, synthetic I/Q files written to a temp directory, so every expected bin and value is exact.
+
+| Test                                                                   | Checks                                                                                  |
+|------------------------------------------------------------------------|-----------------------------------------------------------------------------------------|
+| `SignalProcessorTest.SimulatedCarrierLandsInExactShiftedBin`           | Simulated carrier appears in the correct FFT bin, clearly above the noise floor         |
+| `SignalProcessorTest.NegativeToneFromFileLandsLeftOfDc`                | A negative frequency from a file lands left of DC; the newest peak spectrum is waterfall row 0 |
+| `SignalProcessorTest.DcSignalLandsInCenterBin`                         | A DC signal (0 Hz) lands in the center bin after FFT shift                              |
+| `SignalProcessorTest.PlaybackAdvancesByElapsedTime`                    | Real-time playback: elapsed time decides how many whole blocks are read, and from where |
+| `SignalProcessorTest.ShortPulseIsVisibleInPeakHoldButNotInSampleMode`  | A ~1 ms pulse in 1 of 16 blocks shows in peak hold, is 12 dB lower in the average, and is missed by one-block-per-frame |
+| `IqHelixViewTest.SampleCountIsClampedToValidRange`                     | Helix sample count is clamped to [2, buffer size]                                       |
 
 ## Code documentation
 
@@ -150,12 +168,29 @@ open html/index.html
 
 ## TODO
 
-- [ ] **Code documentation for `AuroraRenderer`** (`include/auroraRenderer.hpp`): it only has `//` comments so far.
-      Add Doxygen blocks for:
+### Code documentation
+
+- [ ] **`AuroraRenderer`** (`include/auroraRenderer.hpp`) only has `//` comments so far. Add Doxygen blocks for:
   - [ ] `struct AuroraParticle` (change the field comments to `///<`)
-  - [ ] `class AuroraRenderer` (class overview: envelope detector --> spawner --> curtains)
+  - [ ] `class AuroraRenderer` (overview: envelope detector --> spawner --> curtains, drawn between the ridges)
   - [ ] constructor `AuroraRenderer(int, int, size_t)`
-  - [ ] `update()`
-  - [ ] `sortIntoBuckets()`
-  - [ ] `drawBucket()`
+  - [ ] `update()`, `sortIntoBuckets()`, `drawBucket()`
   - [ ] private helpers (`updateEnvelope`, `spawnParticles`, `moveParticles`, `drawParticle`): one-line `///` each
+- [ ] Add a `Doxyfile` to the repo, so `doxygen` works without the manual setup above
+
+### Known issues
+
+- [ ] **Missing layout crashes at startup:** `GuiEngine::initialize()` does not check `LoadDocument()` / `GetElementById()`
+      for `nullptr`, so a missing `index.rml` or a renamed button id crashes instead of returning `false`.
+      `placeInCell()` has the same problem with a wrong cell id.
+- [ ] **Aurora misses short pulses:** the envelope detector uses only the newest block of a frame, while the
+      waterfall shows the peak over all blocks. A ~1 ms pulse can show in the waterfall but not trigger the Aurora.
+- [ ] **Simulator noise is uniform, not Gaussian:** `generateSimulatedSignal()` uses `rand()` (uniform ±0.1),
+      while the comment and `generateLiveIQ.py` say white Gaussian noise. Use `std::normal_distribution`.
+- [ ] **Spectrum y-axis label:** "Effect (dB)" should be "Power (dB)".
+- [ ] **Reproducible test data:** `generateLiveIQ.py` has no random seed, so every run creates a slightly different file.
+
+### Ideas
+
+- [ ] `OrbitCamera` struct for the 3D view input (drag to rotate, double-click to reset), to make `main` shorter
+- [ ] Spectrum ridge colors from a sequential colormap (e.g. Plasma) instead of the default "Deep"

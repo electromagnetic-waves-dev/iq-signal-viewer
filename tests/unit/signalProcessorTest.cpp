@@ -53,7 +53,7 @@ namespace
 
     // Negative frequency + file path: a noise-free tone at bin -128 must end up at 512 - 128 = 384.
     // Catches a shift in the wrong direction (that would put it at 640).
-    TEST(SignalProcessor, NegativeToneFromFileLandsLeftOfDc)
+    TEST(SignalProcessorTest, NegativeToneFromFileLandsLeftOfDc)
     {
         constexpr int N = 1024;
         const std::string path = writeToneFile("negativeTone.iq", N, -128);
@@ -65,9 +65,10 @@ namespace
         EXPECT_EQ(peakBin(spectrum), N / 2 - 128);
         EXPECT_NEAR(processor.getFrequencyAxis()[N / 2 -128], -0.128f, 1e-6f);
 
-        // Newest spectrum is written into waterfall row 0
+        // Newest peak spectrum is written into waterfall row 0
         const auto& waterfall = processor.getWaterfallPlotMatrix();
-        EXPECT_TRUE(std::equal(spectrum.begin(), spectrum.end(), waterfall.begin()));
+        const auto& peak = processor.getGuiFrequencyPeak();
+        EXPECT_TRUE(std::equal(peak.begin(), peak.end(), waterfall.begin()));
         
         std::remove(path.c_str());
     }
@@ -89,7 +90,7 @@ namespace
 
     TEST(SignalProcessorTest, PlaybackAdvancesByElapsedTime)
     {
-        const int N = 1024;
+        const int N = 64;
         const double sampleRate = 1000.0;
         const int fileSamples = 2000;    // 2 seconds of samples
 
@@ -105,9 +106,59 @@ namespace
 
         SignalProcessor processor(N, sampleRate, 0.0, 4);
         processor.processNextBlock(false, path, 0.5);   // reads from 0, then advances 0.5 s * 1000 = 500 samples
-        processor.processNextBlock(false, path, 0.5);   // reads from 500, then advances to 1000
+        processor.processNextBlock(false, path, 0.5);   // reads 7 blocks starting from 500, then advances to 884 (7 blocks: 6*64=384, 500 + 384 = 884) 
+        EXPECT_EQ(processor.getBlocksInLastFrame(), 7); // 500 samples / 64 = 7 whole blocks 
+        EXPECT_DOUBLE_EQ(processor.getTimeDomainRawSignal()[0].real(), 884.0); // newest block: 500 + 6*64 = 884 
+        std::remove(path.c_str());
+    }
 
-        EXPECT_DOUBLE_EQ(processor.getTimeDomainRawSignal()[0].real(), 500.0);
+    // Silence everywhere, except one block (~1 ms) with a tone at bin +10  
+    std::string writePulseFile(const std::string& _name, int _N, int _blockCount, int _pulseBlock, int _toneBin)
+    {
+        std::string path = ::testing::TempDir() + _name;
+        std::ofstream out(path, std::ios::binary);
+        for(int n = 0; n < _N * _blockCount; n++)
+        {
+            float iq[2] = { 0.0f, 0.0f };
+            if(n / _N == _pulseBlock)
+            {
+                double phase = 2.0 * M_PI * _toneBin * n / _N;
+                iq[0] = static_cast<float>(std::cos(phase));
+                iq[1] = static_cast<float>(std::sin(phase));
+            }
+            out.write(reinterpret_cast<const char*>(iq), sizeof(iq));
+        }
+
+        return path;
+    }
+
+    // A ~1 ms pulse in 1 of 16 blocks: peak hold shows it, sample mode (one block) misses it.
+    TEST(SignalProcessorTest, ShortPulseIsVisibleInPeakHoldButNotInSampleMode)
+    {
+        constexpr int N = 64;
+        constexpr double sampleRate = 65536.0;                  // N / fs ≈ 1 ms per block; power of 2 --> exact elapsed time 
+        constexpr int blocks = 16;
+        constexpr int toneBin = 10;
+        constexpr int shiftedBin = N / 2 + toneBin;             // after FFT shift  
+        const double frameSeconds = blocks * N / sampleRate;    // exactly 16 blocks  
+        const std::string path = writePulseFile("pulse.iq", N, blocks, /*_pulseBlock=*/9, toneBin);
+
+        // Peak + average: all 16 blocks in one frame 
+        SignalProcessor processor(N, sampleRate, 0.0, 4);
+        processor.processNextBlock(false, path, frameSeconds);
+
+        EXPECT_EQ(processor.getBlocksInLastFrame(), blocks);
+        EXPECT_EQ(peakBin(processor.getGuiFrequencyPeak()), shiftedBin);
+        
+        const float peakDb = processor.getGuiFrequencyPeak()[shiftedBin];
+        const float averageDb = processor.getGuiFrequencyMagnitude()[shiftedBin];
+        EXPECT_NEAR(peakDb - averageDb, 10.0 * std::log10(blocks), 0.1);    // 1 of 16 blocks --> average is 12 dB lower 
+
+        // Sample mode (the old behaviour): one block per frame --> block 0 is silence, the pulse is missed
+        SignalProcessor sampler(N, sampleRate, 0.0, 4);
+        sampler.processNextBlock(false, path);
+        EXPECT_LT(sampler.getGuiFrequencyPeak()[shiftedBin], peakDb - 60.0f);
+
         std::remove(path.c_str());
     }
 }
