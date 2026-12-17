@@ -98,11 +98,10 @@ int main()
         guiEngine.placeInCell("viewLeft");    // Spectrum, Frequency domian
         if(ImPlot::BeginPlot("##FrequencyDomain", ImVec2(-1, -1)))
         {
-            ImPlot::SetupAxes("Frequency (MHz)", "Effect (dB)");
-            //ImPlot::PlotLine("Spectrum", frequencyAxis.data(), guiFrequencyMagnitude.data(), fastFourierTransformSize);
+            ImPlot::SetupAxes("Frequency (MHz)", "Power (dB, relative)");
             ImPlotSpec peakSpectrum;
             peakSpectrum.LineColor = ImVec4(1.0f, 1.0f, 1.0f, 0.35f);           // faint
-            ImPlot::PlotLine("Peak hold", frequencyAxis.data(), guiFrequencyPeak.data(), fastFourierTransformSize);
+            ImPlot::PlotLine("Peak hold", frequencyAxis.data(), guiFrequencyPeak.data(), fastFourierTransformSize, peakSpectrum);
             ImPlot::PlotLine("Average", frequencyAxis.data(), guiFrequencyMagnitude.data(), fastFourierTransformSize);
             ImPlot::EndPlot();
         }
