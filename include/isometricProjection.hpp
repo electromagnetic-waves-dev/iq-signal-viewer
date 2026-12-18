@@ -90,23 +90,24 @@ struct IsometricProjection
         heightFactor = heightScale * std::cos(_viewPitch);
     }
     
-    /**
-     * @brief Project one point of the normalized data box to a 2D screen position
-     *        _fx, _ty, _mz: [0, 1] (0 is the bottom, 0.5 the middle, 1 the top of Z)  
+    /**  
+     * @brief Project one point of the normalized data box to a 2D screen position.
+     *        The box is the unit cube [0, 1]^3: x and y span the floor, z is the height (0 = floor, 1 = top).
+     *        What each axis means is up to the view (see SpectrumRidgeView and drawIqHelix()).
      * 
      * @details
-     *   1. Center the ground plane on 0:     u = fx - 0.5,  v = ty - 0.5
+     *   1. Center the ground plane on 0:     u = x - 0.5,  v = y - 0.5
      *   2. Rotate around the z-axis (yaw):   screenX = v*cos(yaw) - u*sin(yaw)
      *                                        depth   = u*cos(yaw) + v*sin(yaw)   (toward the viewer)
-     *   3. Tilt (pitch) and lift:            screenY = depth*sin(pitch) - (mz - 0.5)*2*height*cos(pitch)
+     *   3. Tilt (pitch) and lift:            screenY = depth*sin(pitch) - (z - 0.5)*2*height*cos(pitch)
      *   4. Scale and move to the canvas center.
      * 
-     *   Screen Y grows downward (ImGui), so a larger mz moves the point up.
+     *   Screen Y grows downward (ImGui), so a larger z moves the point up.
      *   Orthographic: no perspective division, equal steps in data are equal steps on screen.
      * 
-     * @param _fx   Frequency axis position, 0 = first bin, 1 = last bin
-     * @param _ty   Time axis position, 0 = newest row / first sample, 1 = oldest row / last sample
-     * @param _mz   Magnitude axis position, 0 = bottom (floor), 0.5 = middle line (0.0 V), 1 = top
+     * @param _x    Box x position, 0 to 1. For example: 0 = first bin, 1 = last bin
+     * @param _y    Box y position, 0 to 1. For example: 0 = newest row / first sample, 1 = oldest row / last sample
+     * @param _z    Box z position (height), 0 = bottom (floor), 0.5 = middle line, 1 = top
      *              All three are normally in [0, 1]; values slightly outside are fine (tick marks at -0.02, 1.02).
      * 
      * @return ImVec2   Screen position in pixels, ready for ImDrawList (AddLine, AddQuadFilled, ...)
@@ -118,20 +119,21 @@ struct IsometricProjection
      * IsometricProjection projection(canvasPosition, canvasSize, viewYaw, viewPitch);
      * 
      * ImVec2 origin = projection(1.0f, 0.0f, 0.0f);                       // back corner on the floor
-     * drawList->AddLine(origin, projection(1.0f, 0.0f, 1.0f), axisColor);  // magnitude axis (up)
+     * drawList->AddLine(origin, projection(1.0f, 0.0f, 1.0f), axisColor);  // example magnitude axis (up)
      * 
+     * // Spectrum view: frequency on x, time on y, magnitude on z
      * float mz = (dB - magnitudeMinDb) / (magnitudeMaxDb - magnitudeMinDb);   // dB --> [0, 1]
      * ImVec2 point = projection(fx, ty, mz);
      * @endcode
      */
-    ImVec2 operator()(float _fx, float _ty, float _mz) const
+    ImVec2 operator()(float _x, float _y, float _z) const
     {
-        float u = _fx - 0.5f;                       // Frequency, centred on 0
-        float v = _ty - 0.5f;                       // Time, centred on 0
+        float u = _x - 0.5f;                       // x, centred on 0
+        float v = _y - 0.5f;                       // y, centred on 0
         float screenX = v * cosYaw - u * sinYaw;
-        float depth = u * cosYaw + v * sinYaw;      // Distance toward the viewer along the ground
+        float depth = u * cosYaw + v * sinYaw;      // larger = closer to the viewer. Distance toward the viewer along the ground
 
-        // _mz transformed so that 0.5 is the middle line (0.0 V) on the z-axis
-        return ImVec2(center.x + screenX * viewScale, center.y + depth * sinPitch * viewScale - (_mz - 0.5f) * heightFactor * 2.0f);
+        // _z transformed so that 0.5 is the middle line on the z-axis (the middle of the box height)
+        return ImVec2(center.x + screenX * viewScale, center.y + depth * sinPitch * viewScale - (_z - 0.5f) * heightFactor * 2.0f);
     }
 }; 

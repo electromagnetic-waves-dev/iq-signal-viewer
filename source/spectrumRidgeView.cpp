@@ -85,10 +85,10 @@ void SpectrumRidgeView::drawAxisAndTicks(
     const ImU32 axisColor = IM_COL32(180, 180, 190, 100);
     char label[16];
 
-    // Draw the static axes in the back corner (fx = 1, ty = 0): Frequency (right), Time (left) and Magnitude (up)
-    _drawList->AddLine(_projection(1, 0, 0), _projection(1, 1, 0), axisColor);     // Frequency axis
-    _drawList->AddLine(_projection(1, 0, 0), _projection(0, 0, 0), axisColor);     // Time axis  
-    _drawList->AddLine(_projection(1, 0, 0), _projection(1, 0, 1), axisColor);     // Magnitude axis (up)
+    // Draw the static axes. Axes start at the floor corner (fx = 1, ty = 0, mz = 0); in the default isometric view that is the left corner.
+    _drawList->AddLine(_projection(1, 0, 0), _projection(1, 1, 0), axisColor);   // Time axis:      ty 0 --> 1 (oldest --> newest), along the fx = 1 edge
+    _drawList->AddLine(_projection(1, 0, 0), _projection(0, 0, 0), axisColor);   // Frequency axis: fx 1 --> 0 (+0.5 --> -0.5 MHz), along the ty = 0 edge
+    _drawList->AddLine(_projection(1, 0, 0), _projection(1, 0, 1), axisColor);   // Magnitude axis: mz 0 --> 1 (-20 --> 60 dB), straight up
 
     // Draw frequency ticks, static steps, for every 25:th % (corresponds into -0.5, -0.25, 0, 0.25, 0.5 MHz) (X-axis)
     for(float fx = 0.0f; fx <= 1.0f; fx += 0.25f)

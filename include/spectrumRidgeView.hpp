@@ -55,7 +55,7 @@ private:
     float normalizeDb(float _dB) const;
     /// Waterfall row of ridge mesh _i, in drawing order (back to front, 0 = newest, _waterfallRows - 1 = oldest)
     int ridgeRow(int _index, int _rowCount, bool _newestInFront) const;
-    /// Waterfall row --> ty in the box (ty = 0 at the floor, ty = 1 at the ceiling. row 0 = newest = ty 1)
+    /// Waterfall row --> ty (time depth in the box): row 0 (newest) = ty 1, row waterfallRows - 1 (oldest) = ty 0
     float rowToTy(int _row) const;
     /// Axis lines and tick labels for frequency (MHz), time (T-rows) and magnitude (dB)
     void drawAxisAndTicks(ImDrawList* _drawList, const IsometricProjection& _projection, const std::vector<float>& _frequencyAxis) const;
