@@ -30,9 +30,9 @@ void drawIqHelix(ImDrawList* _drawList,
     const float scale = 0.5f / boxLimit;    // volts --> [0, 1] box coordinates around 0.5
 
     // One sample --> box coordinates 
-    auto toFx = [&](int _n) { return static_cast<float>(_n) / (count - 1); };                       // time
-    auto toTy = [&](int _n) { return 0.5f + static_cast<float>(_samples[_n].real()) * scale; };     // I
-    auto toMz = [&](int _n) { return 0.5f + static_cast<float>(_samples[_n].imag()) * scale; };     // Q
+    auto toTx = [&](int _n) { return static_cast<float>(_n) / (count - 1); };                       // time
+    auto toIy = [&](int _n) { return 0.5f + static_cast<float>(_samples[_n].real()) * scale; };     // I
+    auto toQz = [&](int _n) { return 0.5f + static_cast<float>(_samples[_n].imag()) * scale; };     // Q
 
     const ImU32 axisColor = IM_COL32(180, 180, 190, 100);
     const ImU32 inPhaseShadowColor = IM_COL32(80, 160, 255, 90);        // I(t) on the floor
@@ -47,16 +47,16 @@ void drawIqHelix(ImDrawList* _drawList,
     // CAD shadow: I(t) projected onto the floor (mz = 0), Q(t) onto the side wall (ty = 0)
     for(int n = 0; n + 1 < count; n++)
     {
-        _drawList->AddLine(_projection(toFx(n), toTy(n), 0.0f), _projection(toFx(n + 1), toTy(n + 1), 0.0f), inPhaseShadowColor);
-        _drawList->AddLine(_projection(toFx(n), 0.0f, toMz(n)), _projection(toFx(n + 1), 0.0f, toMz(n + 1)), quadratureShadowColor);
+        _drawList->AddLine(_projection(toTx(n), toIy(n), 0.0f), _projection(toTx(n + 1), toIy(n + 1), 0.0f), inPhaseShadowColor);
+        _drawList->AddLine(_projection(toTx(n), 0.0f, toQz(n)), _projection(toTx(n + 1), 0.0f, toQz(n + 1)), quadratureShadowColor);
     }
 
     // The helix itself, colored by time with the same colormap as the waterfall 
     for(int n = 0; n + 1 < count; n++)
     {
-        ImVec2 from = _projection(toFx(n), toTy(n), toMz(n));
-        ImVec2 to = _projection(toFx(n + 1), toTy(n + 1), toMz(n + 1));
-        _drawList->AddLine(from, to, ImGui::GetColorU32(ImPlot::SampleColormap(toFx(n))), 2.0f);
+        ImVec2 from = _projection(toTx(n), toIy(n), toQz(n));
+        ImVec2 to = _projection(toTx(n + 1), toIy(n + 1), toQz(n + 1));
+        _drawList->AddLine(from, to, ImGui::GetColorU32(ImPlot::SampleColormap(toTx(n))), 2.0f);
     }
 
     // Few samples --> show every real sample as dot (200 kHz at 1 MHz = only 5 samples per turn!)
@@ -64,7 +64,7 @@ void drawIqHelix(ImDrawList* _drawList,
     {
         for(int n = 0; n < count; n++)
         {
-            _drawList->AddCircleFilled(_projection(toFx(n), toTy(n), toMz(n)), 2.0f, IM_COL32(255, 255, 255, 200));
+            _drawList->AddCircleFilled(_projection(toTx(n), toIy(n), toQz(n)), 2.0f, IM_COL32(255, 255, 255, 200));
         }
     }
 

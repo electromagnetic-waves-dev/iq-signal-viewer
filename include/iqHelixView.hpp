@@ -8,7 +8,7 @@
 
 /**
  * @brief Draw the first _sampleCount raw I/Q samples as a 3D helix (complex signal over time).
- *        fx = time, ty = I (in-phase), mz = Q (quadrature). 0.5 = 0 V on both I and Q.
+ *        Tx = time, Iy = I (in-phase), Qz = Q (quadrature). 0.5 = 0 V on both I and Q.
  * 
  * @details
  * A complex carrier e^(j*2*PI*f*t) is a circle in the I/Q plane; spread over time it becomes a helix.
@@ -53,7 +53,7 @@ void drawIqHelix(ImDrawList* _drawList,
  * @brief Clamp the requested number of helix samples to the valid range [2, max(2, _available)].
  * 
  * @details
- *   - Lower bound 2:          drawIqHelix() needs at least one line segment, and toFx() divides by (count - 1).
+ *   - Lower bound 2:          drawIqHelix() needs at least one line segment, and toTx() divides by (count - 1).
  *   - Upper bound _available: never read past the end of the sample buffer.
  *   Kept as a separate function so the clamping can be unit tested without ImGui.
  * 
