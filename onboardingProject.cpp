@@ -174,7 +174,7 @@ int main()
                 );   // time is only used for the Aurora flicker
             }
         }
-        ImGui::EndChild();  // Close/end the window. The matching EndChild now sits inside the view3D window 
+        ImGui::EndChild();  // Close/end the window. Matches BeginChild("##3D Isometric"); always called, even if BeginChild returned false
         ImGui::End(); // Close/end the window
 
         // --------------------------------------
@@ -186,7 +186,7 @@ int main()
     // --------------------------------------
     // MEMORY MANAGEMENT & CLEANUP 
     // --------------------------------------
-    // The destructor now does it automatically when `main` returns.
+    // The destructor now automatically cleans up when `main` returns.
 
-    return 0;   // destructor clean up: signalPrecessor first, then guiEngine
+    return 0;   // destructor clean up: signalProcessor first, then guiEngine
 }
