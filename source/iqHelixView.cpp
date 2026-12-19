@@ -44,7 +44,7 @@ void drawIqHelix(ImDrawList* _drawList,
     _drawList->AddLine(_projection(0.0f, 0.5f, 0.0f), _projection(0.0f, 0.5f, 1.0f), axisColor);     // Q axis
     _drawList->AddLine(_projection(0.0f, 1.0f, 0.0f), _projection(1.0f, 1.0f, 0.0f), axisColor);     // Floor edge for the time ticks
 
-    // CAD shadow: I(t) projected onto the floor (mz = 0), Q(t) onto the side wall (ty = 0)
+    // CAD shadow: I(t) projected onto the floor (Qz = 0), Q(t) onto the side wall (Iy = 0)
     for(int n = 0; n + 1 < count; n++)
     {
         _drawList->AddLine(_projection(toTx(n), toIy(n), 0.0f), _projection(toTx(n + 1), toIy(n + 1), 0.0f), inPhaseShadowColor);
@@ -72,10 +72,10 @@ void drawIqHelix(ImDrawList* _drawList,
     char label[32];
     for(int k = 0; k <= 4; k++)
     {
-        float fx = k / 4.0f;
-        int n = static_cast<int>(fx * (count - 1));
-        ImVec2 axisPoint = _projection(fx, 1.0f, 0.0f);
-        ImVec2 tickEnd = _projection(fx, 1.04f, 0.0f);
+        float timeX = k / 4.0f;
+        int n = static_cast<int>(timeX * (count - 1));
+        ImVec2 axisPoint = _projection(timeX, 1.0f, 0.0f);
+        ImVec2 tickEnd = _projection(timeX, 1.04f, 0.0f);
         _drawList->AddLine(axisPoint, tickEnd, axisColor, 1.5f);
         snprintf(label, sizeof(label), "%.1f us", _timeAxis[n]);
         _drawList->AddText(ImVec2(tickEnd.x - 15, tickEnd.y + 2), axisColor, label);

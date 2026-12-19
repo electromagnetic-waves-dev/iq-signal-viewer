@@ -153,7 +153,7 @@ int main()
                 viewPitch = defaultViewPitchValue;
             }
 
-            // Same name as the old lambda -> every projection(fx, ty, mz) call below stays unchanged
+            // One projection per frame, called as projection(x, y, z) by the helix and spectrum views
             IsometricProjection projection(canvasPosition, canvasSize, viewYaw, viewPitch);
 
             if(!showSpectrum)

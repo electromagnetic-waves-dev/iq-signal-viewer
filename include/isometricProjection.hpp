@@ -6,14 +6,14 @@
 #include "imgui.h"
 
 /**
- * @brief Projects normalized 3D view coordinates (frequency, time, magnitude) to 2D screen pixels
+ * @brief Projects normalized 3D view coordinates (x, y, z) to 2D screen pixels
  *        for the 3D isometric view (orthographic orbit camera).
  * 
  * @details
  * The data box is the unit cube [0, 1]^3, centered on the canvas and scaled to fit (85 % of the canvas):
- *   - fx  Frequency axis (ground)
- *   - ty  Time axis (ground)
- *   - mz  Magnitude axis (straight up, 0.5 = middle line / 0.0 V)
+ *   - Box x (ground, 0 to 1)
+ *   - Box y (ground, 0 to 1)
+ *   - Box z (straight up, 0.5 = middle line / 0.0)
  * 
  * The camera orbits the box:
  *   - yaw    Rotation around the vertical z-axis (left/right), in radians
@@ -23,8 +23,7 @@
  * The sin/cos values are computed once in the constructor; operator() is cheap enough to call
  * thousands of times per frame.
  * 
- * operator() makes the struct callable like a function: projection(fx, ty, mz) --> ImVec2.
- * So projection(fx, ty, mz) still works everywhere.
+ * operator() makes the struct callable like a function: projection(x, y, z) --> ImVec2.
  * Values slightly outside [0, 1] are allowed (e.g. tick marks at -0.02 or 1.02).
  * 
  * @note  Build a new instance every frame: it captures the canvas position, size and camera angles at construction.
@@ -83,7 +82,7 @@ struct IsometricProjection
         float heightScale = groundScale * 0.5f;
 
         center = ImVec2(_canvasPosition.x + _canvasSize.x * 0.5f, _canvasPosition.y + _canvasSize.y * 0.55f);
-        viewScale = groundScale * 1.2247f;        // Matches the old isometric size at the default angles (1.2247f or sqrt(3/2) std::sqrt(1.5f))
+        viewScale = groundScale * 1.2247f;        // Matches the isometric size at the default angles (1.2247f or sqrt(3/2) std::sqrt(1.5f))
         cosYaw = std::cos(_viewYaw);
         sinYaw = std::sin(_viewYaw);
         sinPitch = std::sin(_viewPitch);
@@ -103,10 +102,10 @@ struct IsometricProjection
      *   4. Scale and move to the canvas center.
      * 
      *   Screen Y grows downward (ImGui), so a larger z moves the point up.
-     *   Orthographic: no perspective division, equal steps in data are equal steps on screen.
+     *   Orthographic: no perspective division, so equal steps along one axis are equal steps on screen.
      * 
-     * @param _x    Box x position, 0 to 1. For example: 0 = first bin, 1 = last bin
-     * @param _y    Box y position, 0 to 1. For example: 0 = newest row / first sample, 1 = oldest row / last sample
+     * @param _x    Box x position, 0 to 1. 
+     * @param _y    Box y position, 0 to 1. 
      * @param _z    Box z position (height), 0 = bottom (floor), 0.5 = middle line, 1 = top
      *              All three are normally in [0, 1]; values slightly outside are fine (tick marks at -0.02, 1.02).
      * 
@@ -118,7 +117,7 @@ struct IsometricProjection
      * @code
      * IsometricProjection projection(canvasPosition, canvasSize, viewYaw, viewPitch);
      * 
-     * ImVec2 origin = projection(1.0f, 0.0f, 0.0f);                       // back corner on the floor
+     * ImVec2 origin = projection(1.0f, 0.0f, 0.0f);                       // floor corner (x = 1, y = 0)
      * drawList->AddLine(origin, projection(1.0f, 0.0f, 1.0f), axisColor);  // example magnitude axis (up)
      * 
      * // Spectrum view: frequency on x, time on y, magnitude on z
