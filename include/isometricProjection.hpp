@@ -13,7 +13,7 @@
  * The data box is the unit cube [0, 1]^3, centered on the canvas and scaled to fit (85 % of the canvas):
  *   - Box x (ground, 0 to 1)
  *   - Box y (ground, 0 to 1)
- *   - Box z (straight up, 0.5 = middle line / 0.0)
+ *   - Box z (straight up, 0.5 = middle line)
  * 
  * The camera orbits the box:
  *   - yaw    Rotation around the vertical z-axis (left/right), in radians
